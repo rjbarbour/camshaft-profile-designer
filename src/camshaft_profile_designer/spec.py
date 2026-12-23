@@ -1,0 +1,173 @@
+"""The specification a lobe is designed from, and the report on it.
+
+Both are plain dictionaries of numbers, text and lists, so they pass through
+JSON unchanged. The README lists every field.
+"""
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from . import follower as fol, loads
+from .errors import CamError
+from .lift import NAMES, LiftCurve, Side, duration_at, solve
+
+DEG = math.pi / 180
+FORMAT = 1                 # of the report; raised when a field changes meaning or goes
+
+# name: (needed, lowest value, whether the lowest value itself is allowed)
+TOP = {"lift_mm": (True, 0, False), "base_radius_mm": (True, 0, False), "reference_lift_mm": (True, 0, False),
+       "duration_deg": (True, 0, False)}
+SIDE = {"ramp_blend_deg": (True, 0, False), "ramp_hold_deg": (True, 0, True), "ramp_velocity_mm_per_deg": (True, 0, True),
+        "rise_share": (True, 0, False), "hold_share": (True, 0, True), "fall_share": (True, 0, False),
+        "nose_build_share": (False, 0, False)}
+FLAT = {"radius_mm": (False, 0, False)}
+ROLLER = {"radius_mm": (True, 0, False), "max_pressure_angle_deg": (False, 0, False)}
+RUNNING = {"moving_mass_kg": (True, 0, False), "spring_margin": (True, 1, True), "clearance_mm": (True, 0, True),
+           "lobe_width_mm": (True, 0, False), "e_star_gpa": (False, 0, False)}
+
+
+@dataclass(frozen=True)
+class Design:
+    curve: LiftCurve
+    contact: fol.Contact
+    outline: np.ndarray    # closed loop, turned to suit the cam's rotation
+    report: dict
+
+    @property
+    def ok(self):
+        return all(c["ok"] for c in self.report["checks"])
+
+
+def _numbers(where, given, fields, others=()):
+    if not isinstance(given, dict):
+        raise CamError("%s must be an object" % where)
+    unknown = [k for k in given if k not in fields and k not in others and not k.startswith("_")]
+    if unknown:
+        raise CamError("%s has a field this version does not know: %s" % (where, ", ".join(sorted(unknown))))
+    out = {}
+    for name, (needed, low, equal) in fields.items():
+        if name not in given:
+            if needed:
+                raise CamError("%s needs %s" % (where, name))
+            continue
+        out[name] = _number("%s: %s" % (where, name), given[name], low, equal)
+    return out
+
+
+def _number(what, x, low, equal):
+    if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+        raise CamError("%s must be a number" % what)
+    if x < low or (x == low and not equal):
+        raise CamError("%s must be %s %g" % (what, "at least" if equal else "more than", low))
+    return float(x)
+
+
+def _choice(what, x, allowed):
+    if x not in allowed:
+        raise CamError("%s must be one of: %s" % (what, ", ".join(allowed)))
+    return x
+
+
+def _side(where, given, reference_lift):
+    v = _numbers(where, given, SIDE)
+    if v["rise_share"] + v["hold_share"] + max(v["fall_share"], v.get("nose_build_share", 0)) >= 1:
+        raise CamError("%s: rise_share, hold_share and the larger of fall_share and nose_build_share must add up to less than 1, to leave room for the nose" % where)
+    side = Side(v["ramp_blend_deg"] * DEG, v["ramp_hold_deg"] * DEG, v["ramp_velocity_mm_per_deg"] / DEG,
+                v["rise_share"], v["hold_share"], v["fall_share"], v.get("nose_build_share"))
+    if side.ramp_height >= reference_lift:
+        raise CamError("%s: the ramp is %.3f mm high, which is not below the reference lift" % (where, side.ramp_height))
+    return side
+
+
+def design(spec):
+    """Design a lobe from a specification. Raises CamError if the specification is wrong or cannot be met.
+
+    A lobe that can be drawn but breaks a limit is returned with the limit
+    marked as failed in report["checks"]; look at Design.ok.
+    """
+    v = _numbers("the specification", spec, TOP, ("opening", "closing", "follower", "rotation", "running"))
+    lift, rb, ref = v["lift_mm"], v["base_radius_mm"], v["reference_lift_mm"]
+    if ref >= lift:
+        raise CamError("reference_lift_mm must be less than lift_mm")
+    for name in ("opening", "follower"):
+        if name not in spec:
+            raise CamError("the specification needs %s" % name)
+    opening = _side("opening", spec["opening"], ref)
+    closing = _side("closing", spec["closing"], ref) if spec.get("closing") is not None else opening
+    rotation = _choice("rotation", spec.get("rotation", "clockwise"), ("clockwise", "anticlockwise"))
+    given = spec["follower"]
+    if not isinstance(given, dict):
+        raise CamError("follower must be an object")
+    kind = _choice("follower: type", given.get("type"), ("flat", "roller"))
+    size = _numbers("follower", given, FLAT if kind == "flat" else ROLLER, ("type",))
+    running = _running(spec["running"], lift) if spec.get("running") is not None else None
+
+    curve = solve(lift, ref, v["duration_deg"] * DEG, opening, closing)
+    th, f = curve.theta, curve.f
+    if th[-1] - th[0] >= 2 * math.pi:
+        raise CamError("the lobe and its ramps take up more than a whole turn")
+    contact = fol.flat(th, f, rb) if kind == "flat" else fol.roller(th, f, rb, size["radius_mm"])
+    outline = fol.closed_outline(th, contact, rb, anticlockwise=rotation == "anticlockwise")
+
+    convex, hollow = contact.curvature[contact.curvature > 1e-9], contact.curvature[contact.curvature < -1e-9]
+    limits = {"contact_travel_mm": float(np.abs(contact.offset).max()),
+              "max_pressure_angle_deg": float(np.abs(contact.angle).max() / DEG),
+              # neither radius means anything on a lobe that cannot exist
+              "least_convex_radius_mm": None if contact.undercut else float(1 / convex.max()),
+              "least_hollow_radius_mm": None if contact.undercut or not hollow.size else float(-1 / hollow.min())}
+    checks = [{"name": "lobe exists", "ok": not contact.undercut,
+               "detail": "the follower can follow the whole curve" if not contact.undercut else
+               "the lobe would cross itself: lengthen the duration, lower the lift, enlarge the base circle or make the roller smaller"}]
+    if kind == "flat" and "radius_mm" in size:
+        checks.append({"name": "contact stays on the follower", "ok": limits["contact_travel_mm"] < size["radius_mm"],
+                       "detail": "travels %.2f mm from the centre of a %.2f mm radius face" % (limits["contact_travel_mm"], size["radius_mm"])})
+    if "max_pressure_angle_deg" in size:
+        checks.append({"name": "pressure angle", "ok": limits["max_pressure_angle_deg"] <= size["max_pressure_angle_deg"],
+                       "detail": "%.1f deg against a limit of %.1f" % (limits["max_pressure_angle_deg"], size["max_pressure_angle_deg"])})
+
+    report = {
+        "format": FORMAT,
+        "shape": {"lift_mm": float(f[0].max()), "duration_deg": duration_at(th, f[0], ref) / DEG, "reference_lift_mm": ref,
+                  "opening_angle_deg": float(-th[0] / DEG), "closing_angle_deg": float(th[-1] / DEG),
+                  "opening_ramp_height_mm": opening.ramp_height, "closing_ramp_height_mm": closing.ramp_height,
+                  "opening_main_angle_deg": curve.opening_main / DEG, "closing_main_angle_deg": curve.closing_main / DEG},
+        "peaks_per_deg": {name: float(np.abs(f[k]).max() * DEG ** k) for k, name in enumerate(NAMES)},
+        "limits": limits,
+        "checks": checks,
+    }
+    if running:
+        report["running"] = _at_speed(running, curve, contact, size.get("radius_mm") if kind == "roller" else None)
+    return Design(curve, contact, outline, report)
+
+
+def _running(given, lift):
+    v = _numbers("running", given, RUNNING, ("cam_rpm",))
+    speeds = given.get("cam_rpm")
+    if not isinstance(speeds, list) or not speeds:
+        raise CamError("running: cam_rpm must be a list of camshaft speeds")
+    v["cam_rpm"] = [_number("running: cam_rpm", s, 0, False) for s in speeds]
+    if v["clearance_mm"] >= lift:
+        raise CamError("running: clearance_mm must be less than lift_mm")
+    return v
+
+
+def _at_speed(v, curve, contact, roller_radius):
+    f = curve.f
+    top = int(np.argmax(f[0]))
+    bend = contact.curvature[top] + (1 / roller_radius if roller_radius else 0.0)
+    e_star = v["e_star_gpa"] * 1e9 if "e_star_gpa" in v else loads.STEEL_ON_STEEL
+    open_ = np.flatnonzero(f[0] > v["clearance_mm"])
+    rows = []
+    for rpm in v["cam_rpm"]:
+        w = loads.cam_speed(rpm)
+        force = loads.holding_force(v["moving_mass_kg"], curve.nose, w, v["spring_margin"])
+        rows.append({"cam_rpm": rpm,
+                     "peak_acceleration_m_s2": float(f[2].max() / 1000 * w * w),
+                     "nose_deceleration_m_s2": float(curve.nose / 1000 * w * w),
+                     "spring_force_at_nose_n": force,
+                     "opening_velocity_m_s": float(abs(f[1][open_[0]]) / 1000 * w),
+                     "seating_velocity_m_s": float(abs(f[1][open_[-1]]) / 1000 * w),
+                     # slow running is the worse case: no inertia relieves the spring
+                     "nose_stress_when_slow_mpa": None if contact.undercut else loads.hertz_line(force, 1 / bend, v["lobe_width_mm"], e_star)})
+    return rows

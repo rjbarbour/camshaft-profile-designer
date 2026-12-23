@@ -1,0 +1,74 @@
+"""Command line.
+
+Exit codes: 0 the lobe passes its checks; 1 it breaks a limit; 2 the
+specification or a file is wrong, so there is no result.
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import __version__, export
+from .errors import CamError
+from .spec import design
+
+EXAMPLE = {
+    "lift_mm": 9.0, "base_radius_mm": 17.0, "reference_lift_mm": 1.0, "duration_deg": 120.0, "rotation": "clockwise",
+    "opening": {"ramp_blend_deg": 10.0, "ramp_hold_deg": 10.0, "ramp_velocity_mm_per_deg": 0.012,
+                "rise_share": 0.15, "hold_share": 0.05, "fall_share": 0.2},
+    "closing": {"ramp_blend_deg": 10.0, "ramp_hold_deg": 15.0, "ramp_velocity_mm_per_deg": 0.010,
+                "rise_share": 0.18, "hold_share": 0.05, "fall_share": 0.22},
+    "follower": {"type": "flat", "radius_mm": 16.0},
+    "running": {"cam_rpm": [1000, 3000], "moving_mass_kg": 0.1, "spring_margin": 1.3, "clearance_mm": 0.15, "lobe_width_mm": 14.0},
+}
+
+
+def summary(report):
+    s, m = report["shape"], report["limits"]
+    out = ["Lift %.3f mm, open %.1f deg at %g mm (cam degrees)" % (s["lift_mm"], s["duration_deg"], s["reference_lift_mm"]),
+           "Off the base circle %.1f deg before the nose to %.1f after, ramps included" % (s["opening_angle_deg"], s["closing_angle_deg"]),
+           "Contact moves %.2f mm from the follower's centre; pressure angle up to %.1f deg" % (m["contact_travel_mm"], m["max_pressure_angle_deg"])]
+    if m["least_convex_radius_mm"] is not None:
+        out.append("Sharpest convex radius %.2f mm; %s" % (m["least_convex_radius_mm"], "no hollow" if m["least_hollow_radius_mm"] is None
+                                                             else "tightest hollow radius %.2f mm" % m["least_hollow_radius_mm"]))
+    for r in report.get("running", []):
+        out.append("At %g cam rpm: spring at least %.0f N at the nose, valve seats at %.2f m/s" % (r["cam_rpm"], r["spring_force_at_nose_n"], r["seating_velocity_m_s"]))
+    out += ["%s  %s: %s" % ("pass" if c["ok"] else "FAIL", c["name"], c["detail"]) for c in report["checks"]]
+    return "\n".join(out)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="camshaft-profile-designer", description="Design and check a cam lobe from a JSON specification.")
+    ap.add_argument("--version", action="version", version=__version__)
+    sub = ap.add_subparsers(dest="command", required=True)
+    sub.add_parser("example", help="print an example specification")
+    d = sub.add_parser("design", help="design the lobe and check it")
+    d.add_argument("spec", help="specification file, or - to read it from standard input")
+    d.add_argument("-o", "--out", metavar="FOLDER", help="write report.json, lift.csv, outline.csv and outline.dxf here")
+    d.add_argument("--json", action="store_true", help="print the report as JSON instead of a summary")
+    args = ap.parse_args(argv)
+    if args.command == "example":
+        print(json.dumps(EXAMPLE, indent=2))
+        return 0
+    try:
+        text = sys.stdin.read() if args.spec == "-" else Path(args.spec).read_text(encoding="utf-8")
+        result = design(json.loads(text))
+        report = json.dumps(result.report, indent=2, allow_nan=False)
+        if args.out:
+            folder = Path(args.out)
+            folder.mkdir(parents=True, exist_ok=True)
+            files = {"report.json": report + "\n", "lift.csv": export.lift_csv(result.curve.theta, result.curve.f)}
+            outlines = {"outline.csv": export.outline_csv(result.outline), "outline.dxf": export.outline_dxf(result.outline)}
+            if result.report["checks"][0]["ok"]:
+                files.update(outlines)
+            else:                          # do not leave an earlier lobe's outline beside this report
+                for name in outlines:
+                    (folder / name).unlink(missing_ok=True)
+                print("camshaft-profile-designer: no outline written, because the lobe would cross itself", file=sys.stderr)
+            for name, content in files.items():
+                (folder / name).write_text(content, encoding="utf-8")
+    except (CamError, OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+        print("camshaft-profile-designer: %s" % e, file=sys.stderr)
+        return 2
+    print(report if args.json else summary(result.report))
+    return 0 if result.ok else 1

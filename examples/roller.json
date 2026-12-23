@@ -1,0 +1,30 @@
+{
+  "lift_mm": 9.0,
+  "base_radius_mm": 20.0,
+  "reference_lift_mm": 1.0,
+  "duration_deg": 120.0,
+  "rotation": "clockwise",
+  "opening": {
+    "ramp_blend_deg": 10.0,
+    "ramp_hold_deg": 10.0,
+    "ramp_velocity_mm_per_deg": 0.012,
+    "rise_share": 0.15,
+    "hold_share": 0.05,
+    "fall_share": 0.2
+  },
+  "follower": {
+    "type": "roller",
+    "radius_mm": 9.0,
+    "max_pressure_angle_deg": 30.0
+  },
+  "running": {
+    "cam_rpm": [
+      1000,
+      3000
+    ],
+    "moving_mass_kg": 0.1,
+    "spring_margin": 1.3,
+    "clearance_mm": 0.15,
+    "lobe_width_mm": 14.0
+  }
+}

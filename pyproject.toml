@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "camshaft-profile-designer"
+version = "0.1.0"
+description = "Design a camshaft lobe profile and check valve lift, acceleration, jerk, spring force, contact stress and follower fit, with DXF export"
+keywords = ["camshaft", "cam profile", "cam lobe", "cam design", "valve lift", "valvetrain", "flat tappet", "roller follower", "engine", "DXF"]
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24"]
+
+[project.urls]
+Homepage = "https://github.com/rjbarbour/camshaft-profile-designer"
+
+[project.scripts]
+camshaft-profile-designer = "camshaft_profile_designer.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
