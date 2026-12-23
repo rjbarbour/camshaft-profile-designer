@@ -1,0 +1,267 @@
+"""Run from the repository root: python3 -m unittest discover -s tests"""
+import contextlib
+import copy
+import io
+import json
+import math
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from camshaft_profile_designer import CamError, design, export, follower, lift, loads  # noqa: E402
+from camshaft_profile_designer.cli import EXAMPLE, main  # noqa: E402
+
+DEG = math.pi / 180
+ROLLER = {"type": "roller", "radius_mm": 9.0}
+
+
+def spec(**changes):
+    out = copy.deepcopy(EXAMPLE)
+    out.update(changes)
+    return out
+
+
+def curvature_of(points):
+    """Signed curvature of an outline from its points alone."""
+    d1 = np.gradient(points, axis=0)
+    d2 = np.gradient(d1, axis=0)
+    return (d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]) / np.linalg.norm(d1, axis=1) ** 3
+
+
+def follow_flat(points, angles):
+    """Height of a flat face resting on the outline, at each cam angle."""
+    return (points @ np.stack([np.cos(angles), np.sin(angles)])).max(axis=0)
+
+
+def follow_round(points, angles, radius):
+    """Height of a roller's centre resting on the outline, at each cam angle."""
+    out = []
+    for a in angles:
+        along = points @ [math.cos(a), math.sin(a)]
+        across = points @ [-math.sin(a), math.cos(a)]
+        near = np.abs(across) < radius
+        out.append((along[near] + np.sqrt(radius ** 2 - across[near] ** 2)).max())
+    return np.array(out)
+
+
+class LiftCurves(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.made = {"symmetrical": design(spec(closing=None)), "two-sided": design(EXAMPLE)}
+
+    def test_meets_the_specification(self):
+        for name, d in self.made.items():
+            with self.subTest(name):
+                th, f = d.curve.theta, d.curve.f
+                self.assertAlmostEqual(f[0].max(), 9.0, places=6)
+                self.assertAlmostEqual(th[np.argmax(f[0])], 0, places=6)
+                self.assertAlmostEqual(lift.duration_at(th, f[0], 1.0) / DEG, 120, delta=0.05)
+                self.assertAlmostEqual(f[0][-1], 0, places=9)
+                self.assertTrue((f[0] >= -1e-9).all())
+
+    def test_short_and_long_durations(self):
+        for want in (100, 160):
+            with self.subTest(want):
+                self.assertAlmostEqual(design(spec(duration_deg=want)).report["shape"]["duration_deg"], want, delta=0.05)
+
+    def test_each_row_is_the_slope_of_the_one_before(self):
+        for name, d in self.made.items():
+            for k in range(6):
+                with self.subTest(name, row=k + 1):
+                    slope = np.gradient(d.curve.f[k], d.curve.theta)[2:-2]
+                    want = d.curve.f[k + 1][2:-2]
+                    self.assertLess(np.abs(slope - want).max(), 2e-3 * np.abs(want).max())
+
+    def test_every_row_is_continuous(self):
+        """The largest jump between neighbouring samples halves when the samples are twice as close. A step would stay."""
+        side = lift.Side(10 * DEG, 12 * DEG, 0.011 / DEG, 0.2, 0.06, 0.25, 0.5)
+        coarse, fine = (lift.build_side(side, 8.0, 70 * DEG, n)[1] for n in (20001, 40001))
+        for k in range(7):
+            with self.subTest(row=k):
+                self.assertAlmostEqual(np.abs(np.diff(coarse[k])).max() / np.abs(np.diff(fine[k])).max(), 2, delta=0.05)
+
+    def test_no_step_where_the_sides_meet(self):
+        d = self.made["two-sided"]
+        top = int(np.argmin(np.abs(d.curve.theta)))
+        for k in range(2, 7):
+            with self.subTest(row=k):
+                near = d.curve.f[k][top - 2:top + 3]
+                self.assertLess(np.ptp(near), 1e-5 * np.abs(d.curve.f[k]).max())
+
+    def test_exact_heights_match_the_integrated_curve(self):
+        for build in (None, 0.5):
+            side = lift.Side(10 * DEG, 12 * DEG, 0.011 / DEG, 0.2, 0.06, 0.25, build)
+            built = lift.build_side(side, 8.0, 70 * DEG)
+            for exact, summed in zip(lift._heights(side, 8.0, 70 * DEG), built[2:]):
+                self.assertAlmostEqual(exact / summed, 1, places=6)
+
+    def test_deceleration_builds_over_its_own_share(self):
+        same = design(spec(opening={**EXAMPLE["opening"], "nose_build_share": EXAMPLE["opening"]["fall_share"]}))
+        self.assertTrue(np.array_equal(same.curve.f, self.made["two-sided"].curve.f))
+        slow = {**EXAMPLE["opening"], "nose_build_share": 0.55}
+        eased = design(spec(opening=slow, closing=slow))
+        self.assertGreater(eased.report["limits"]["least_convex_radius_mm"], self.made["symmetrical"].report["limits"]["least_convex_radius_mm"] + 1)
+
+    def test_swapping_the_sides_mirrors_the_curve(self):
+        d = self.made["two-sided"]
+        e = design(spec(opening=EXAMPLE["closing"], closing=EXAMPLE["opening"]))
+        at = np.linspace(-90, 90, 181) * DEG
+        self.assertLess(np.abs(np.interp(at, d.curve.theta, d.curve.f[0]) - np.interp(-at, e.curve.theta, e.curve.f[0])).max(), 2e-3)
+
+
+class Followers(unittest.TestCase):
+    def test_outline_gives_back_the_lift(self):
+        at = np.linspace(-100, 100, 81) * DEG
+        for f, rest in (({"type": "flat"}, 17.0), (ROLLER, 26.0)):
+            with self.subTest(f["type"]):
+                d = design(spec(follower=f))
+                pts = follower.closed_outline(d.curve.theta, d.contact, 17.0, spacing=0.02 * DEG)
+                got = follow_flat(pts, at) if f["type"] == "flat" else follow_round(pts, at, 9.0)
+                want = np.interp(at, d.curve.theta, d.curve.f[0], left=0, right=0)
+                self.assertLess(np.abs(got - rest - want).max(), 1e-3)
+
+    def test_curvature_matches_the_outline(self):
+        for f in ({"type": "flat"}, ROLLER):
+            with self.subTest(f["type"]):
+                c = design(spec(follower=f, closing=None)).contact      # one side mirrored, so evenly spaced samples
+                part = slice(50, -50, 10)
+                pts = c.outline[part]
+                self.assertLess(np.abs(curvature_of(pts) - c.curvature[part])[3:-3].max(), 2e-3)
+
+    def test_round_cam_off_centre(self):
+        """A circle turning about a point off its centre has an exact lift for both followers."""
+        R, e, r = 20.0, 4.0, 7.0
+        th = np.linspace(-math.pi, math.pi, 7201)
+        c, s = np.cos(th), np.sin(th)
+        f = np.array([e * (1 + c), -e * s, -e * c])
+        flat = follower.flat(th, f, R - e)
+        self.assertLess(np.abs(np.hypot(flat.outline[:, 0] - e, flat.outline[:, 1]) - R).max(), 1e-9)
+        self.assertLess(np.abs(flat.curvature - 1 / R).max(), 1e-12)
+        q = np.sqrt((R + r) ** 2 - (e * s) ** 2)
+        g = np.array([e * c + q - (R + r - e), -e * s - e * e * s * c / q,
+                      -e * c - e * e * (c * c - s * s) / q - (e * e * s * c) ** 2 / q ** 3])
+        rolled = follower.roller(th, g, R - e, r)
+        self.assertLess(np.abs(np.hypot(rolled.outline[:, 0] - e, rolled.outline[:, 1]) - R).max(), 1e-9)
+        self.assertLess(np.abs(rolled.curvature - 1 / R).max(), 1e-9)
+        self.assertLess(np.abs(np.sin(rolled.angle) + e * s / (R + r)).max(), 1e-9)
+
+    def test_three_arc_lobe_has_its_own_radii(self):
+        th = np.linspace(-1.5, 1.5, 3001)
+        f, half, nose = lift.three_arc(th, 16.0, 45.0, 4.0, 8.0)
+        rho = 1 / follower.flat(th, f, 16.0).curvature
+        t = np.abs(th)
+        self.assertLess(np.abs(rho[t < nose - 0.01] - 4).max(), 1e-9)
+        self.assertLess(np.abs(rho[(t > nose + 0.01) & (t < half - 0.01)] - 45).max(), 1e-9)
+
+    def test_a_hollow_flank_is_reported(self):
+        d = design(spec(follower=ROLLER, base_radius_mm=14.0))
+        self.assertGreater(d.report["limits"]["least_hollow_radius_mm"], 0)
+        self.assertIsNone(design(spec()).report["limits"]["least_hollow_radius_mm"])
+
+    def test_a_lobe_that_cannot_exist_fails(self):
+        for f in ({"type": "flat"}, {"type": "roller", "radius_mm": 40.0}):
+            with self.subTest(f["type"]):
+                d = design(spec(follower=f, base_radius_mm=8.0, duration_deg=100.0))
+                self.assertFalse(d.ok)
+                self.assertFalse(d.report["checks"][0]["ok"])
+                json.dumps(d.report, allow_nan=False)
+
+    def test_other_limits(self):
+        self.assertFalse(design(spec(follower={"type": "flat", "radius_mm": 10.0})).ok)
+        self.assertFalse(design(spec(follower={**ROLLER, "max_pressure_angle_deg": 5.0})).ok)
+        self.assertTrue(design(spec(follower={**ROLLER, "max_pressure_angle_deg": 60.0})).ok)
+
+    def test_rotation_mirrors_the_outline(self):
+        a, b = design(EXAMPLE).outline, design(spec(rotation="anticlockwise")).outline
+        self.assertTrue(np.allclose(a * [1, -1], b[::-1]))
+        area = lambda p: np.sum(p[:, 0] * np.roll(p[:, 1], -1) - p[:, 1] * np.roll(p[:, 0], -1)) / 2
+        self.assertGreater(area(a), 0)
+        self.assertGreater(area(b), 0)
+
+
+class Loads(unittest.TestCase):
+    def test_seating_on_the_ramp(self):
+        row = design(EXAMPLE).report["running"][1]
+        per_second = 3000 / 60 * 360                              # degrees
+        self.assertAlmostEqual(row["opening_velocity_m_s"], 0.012 * per_second / 1000, places=6)
+        self.assertAlmostEqual(row["seating_velocity_m_s"], 0.010 * per_second / 1000, places=6)
+
+    def test_line_contact(self):
+        # p = sqrt(load per metre x E* / (pi R)): 100 kN/m on a 10 mm radius
+        self.assertAlmostEqual(loads.hertz_line(1000, 10, 10, 115e9), math.sqrt(1e5 * 115e9 / (math.pi * 0.01)) / 1e6)
+
+
+class Specifications(unittest.TestCase):
+    def test_mistakes_are_named(self):
+        bad = {"lift_mm": [-1, True, "9", float("nan"), None], "duration_deg": [10, 500], "reference_lift_mm": [9.0, 0.1],
+               "follower": [None, {}, {"type": "rocker"}, {"type": "roller"}, {"type": "flat", "raduis_mm": 3}],
+               "opening": [{}, {**EXAMPLE["opening"], "rise_share": 0.8}, {**EXAMPLE["opening"], "nose_build_share": 0.85}, {**EXAMPLE["opening"], "ramp_hold_deg": -1}],
+               "rotation": ["left"], "liftmm": [3], "running": [{}, {**EXAMPLE["running"], "cam_rpm": []}]}
+        for field, values in bad.items():
+            for value in values:
+                with self.subTest(field, value=value), self.assertRaises(CamError):
+                    design(spec(**{field: value}))
+        for field in ("lift_mm", "opening", "follower"):
+            with self.subTest(missing=field), self.assertRaises(CamError):
+                design({k: v for k, v in EXAMPLE.items() if k != field})
+        with self.assertRaises(CamError):
+            design([])
+
+
+class CommandLine(unittest.TestCase):
+    def run_it(self, *args, given=""):
+        out, err = io.StringIO(), io.StringIO()
+        old, sys.stdin = sys.stdin, io.StringIO(given)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main(list(args))
+        finally:
+            sys.stdin = old
+        return code, out.getvalue(), err.getvalue()
+
+    def test_too_sharp_example_fails_as_the_readme_says(self):
+        code, out, _ = self.run_it("design", str(ROOT / "examples/too-sharp.json"))
+        self.assertEqual(code, 1)
+        shown = (ROOT / "README.md").read_text(encoding="utf-8")
+        failed = [line for line in out.splitlines() if line.startswith("FAIL")]
+        self.assertEqual(len(failed), 2)
+        for line in failed:
+            self.assertIn(line, shown)
+
+    def test_example_is_the_file_and_passes(self):
+        code, out, _ = self.run_it("example")
+        self.assertEqual((code, out), (0, (ROOT / "examples/flat.json").read_text()))
+        code, report, _ = self.run_it("design", "-", "--json", given=out)
+        self.assertEqual((code, json.loads(report)["format"]), (0, 1))
+
+    def test_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code, *_ = self.run_it("design", str(ROOT / "examples/roller.json"), "-o", folder)
+            self.assertEqual(code, 0)
+            self.assertEqual({p.name for p in Path(folder).iterdir()}, {"report.json", "lift.csv", "outline.csv", "outline.dxf"})
+            table = np.loadtxt(Path(folder) / "lift.csv", delimiter=",", skiprows=1)
+            self.assertEqual(table.shape[1], 8)
+            points = np.loadtxt(Path(folder) / "outline.csv", delimiter=",", skiprows=1)
+            self.assertEqual((Path(folder) / "outline.dxf").read_text().count("VERTEX"), len(points))
+            # the same folder, now with a lobe that cannot exist: the old outline must go
+            code, _, err = self.run_it("design", "-", "-o", folder, given=json.dumps(spec(base_radius_mm=8.0, duration_deg=100.0)))
+            self.assertEqual(code, 1)
+            self.assertIn("cross itself", err)
+            self.assertEqual({p.name for p in Path(folder).iterdir()}, {"report.json", "lift.csv"})
+
+    def test_bad_input_gives_code_2(self):
+        for given in ("{", "{}", "[]"):
+            code, out, err = self.run_it("design", "-", given=given)
+            self.assertEqual((code, out), (2, ""))
+            self.assertTrue(err.startswith("camshaft-profile-designer: "))
+        self.assertEqual(self.run_it("design", "no-such-file.json")[0], 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
