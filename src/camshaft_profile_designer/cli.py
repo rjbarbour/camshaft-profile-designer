@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import __version__, export
 from .errors import CamError
-from .spec import design
+from .spec import design, from_nose
 
 EXAMPLE = {
     "lift_mm": 9.0, "base_radius_mm": 17.0, "reference_lift_mm": 1.0, "duration_deg": 120.0, "rotation": "clockwise",
@@ -31,8 +31,12 @@ def summary(report):
     if m["least_convex_radius_mm"] is not None:
         out.append("Sharpest convex radius %.2f mm; %s" % (m["least_convex_radius_mm"], "no hollow" if m["least_hollow_radius_mm"] is None
                                                              else "tightest hollow radius %.2f mm" % m["least_hollow_radius_mm"]))
+    slow = report.get("contact_stress")
+    if slow and slow["slow_peak_mpa"] is not None:
+        out.append("Contact stress up to %.0f MPa when running slowly, %s at %.2f mm lift" % (slow["slow_peak_mpa"], from_nose(slow["slow_peak_angle_deg"]), slow["slow_peak_lift_mm"]))
     for r in report.get("running", []):
-        out.append("At %g cam rpm: spring at least %.0f N at the nose, valve seats at %.2f m/s" % (r["cam_rpm"], r["spring_force_at_nose_n"], r["seating_velocity_m_s"]))
+        out.append("At %g cam rpm: spring at least %.0f N at the nose, valve seats at %.2f m/s" % (r["cam_rpm"], r["spring_force_at_nose_n"], r["seating_velocity_m_s"])
+                   + (", contact stress up to %.0f MPa" % r["peak_stress_mpa"] if r.get("peak_stress_mpa") is not None else ""))
     out += ["%s  %s: %s" % ("pass" if c["ok"] else "FAIL", c["name"], c["detail"]) for c in report["checks"]]
     return "\n".join(out)
 

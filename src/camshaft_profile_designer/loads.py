@@ -40,6 +40,26 @@ def spring_margin(lift, acceleration, omega, mass_kg, force_shut, rate, clearanc
     return out
 
 
+def contact_force(lift, acceleration, omega, mass_kg, force_shut, rate, clearance=0.0, angle=0.0):
+    """Force between lobe and follower, N, at each point of any lift curve, without friction.
+
+    Units as for spring_margin; angle is the pressure angle in radians. It is
+    0 where the valve is shut. A negative force means that contact is lost.
+    """
+    spring = spring_force(lift, force_shut, rate, clearance)
+    inertia = mass_kg * np.asarray(acceleration, float) / 1000 * omega * omega
+    return np.where(spring > 0, spring + inertia, 0.0) / np.cos(angle)
+
+
+def contact_stress(force, curvature, width_mm, e_star=STEEL_ON_STEEL, roller_radius=None):
+    """Peak pressure, MPa, at each point of the lobe: hertz_line for arrays, 0 where nothing presses.
+
+    curvature is the lobe's, per mm, negative where hollow. A roller's own is added to it.
+    """
+    bend = curvature + (1 / roller_radius if roller_radius else 0.0)
+    return hertz_line(1.0, 1.0, width_mm, e_star) * np.sqrt(np.clip(force * bend, 0, None))
+
+
 def hertz_line(force, radius_mm, width_mm, e_star=STEEL_ON_STEEL):
     """Peak pressure, MPa, of a line contact. radius_mm is the combined radius of the two surfaces."""
     return math.sqrt(force / (width_mm / 1000) * e_star / (math.pi * radius_mm / 1000)) / 1e6

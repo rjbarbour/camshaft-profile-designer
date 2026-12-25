@@ -25,7 +25,8 @@ FLAT = {"radius_mm": (False, 0, False)}
 ROLLER = {"radius_mm": (True, 0, False), "max_pressure_angle_deg": (False, 0, False)}
 RUNNING = {"moving_mass_kg": (True, 0, False), "spring_margin": (True, 1, True), "clearance_mm": (True, 0, True),
            "lobe_width_mm": (True, 0, False), "e_star_gpa": (False, 0, False),
-           "spring_force_shut_n": (False, 0, False), "spring_rate_n_per_mm": (False, 0, True)}
+           "spring_force_shut_n": (False, 0, False), "spring_rate_n_per_mm": (False, 0, True),
+           "contact_stress_limit_mpa": (False, 0, False)}
 
 
 @dataclass(frozen=True)
@@ -138,9 +139,13 @@ def design(spec):
         "checks": checks,
     }
     if running:
-        report["running"] = _at_speed(running, curve, contact, size.get("radius_mm") if kind == "roller" else None)
+        roller_radius = size["radius_mm"] if kind == "roller" else None
+        report["running"] = _at_speed(running, curve, contact, roller_radius)
         if "spring_rate_n_per_mm" in running:
+            report["contact_stress"] = _with_spring(running, curve, contact, roller_radius, report["running"])
             checks.append(_spring_check(report["running"], running["spring_margin"]))
+        if "contact_stress_limit_mpa" in running:
+            checks.append(_stress_check(report["contact_stress"], report["running"], running["contact_stress_limit_mpa"]))
     return Design(curve, contact, outline, report)
 
 
@@ -154,6 +159,8 @@ def _running(given, lift):
         raise CamError("running: clearance_mm must be less than lift_mm")
     if ("spring_force_shut_n" in v) != ("spring_rate_n_per_mm" in v):
         raise CamError("running: a spring needs both spring_force_shut_n and spring_rate_n_per_mm")
+    if "contact_stress_limit_mpa" in v and "spring_rate_n_per_mm" not in v:
+        raise CamError("running: contact_stress_limit_mpa needs a spring: give spring_force_shut_n and spring_rate_n_per_mm")
     return v
 
 
@@ -161,7 +168,6 @@ def _at_speed(v, curve, contact, roller_radius):
     f = curve.f
     top = int(np.argmax(f[0]))
     bend = contact.curvature[top] + (1 / roller_radius if roller_radius else 0.0)
-    e_star = v["e_star_gpa"] * 1e9 if "e_star_gpa" in v else loads.STEEL_ON_STEEL
     open_ = np.flatnonzero(f[0] > v["clearance_mm"])
     rows = []
     for rpm in v["cam_rpm"]:
@@ -174,13 +180,39 @@ def _at_speed(v, curve, contact, roller_radius):
                      "opening_velocity_m_s": float(abs(f[1][open_[0]]) / 1000 * w),
                      "seating_velocity_m_s": float(abs(f[1][open_[-1]]) / 1000 * w),
                      # slow running is the worse case: no inertia relieves the spring
-                     "nose_stress_when_slow_mpa": None if contact.undercut else loads.hertz_line(force, 1 / bend, v["lobe_width_mm"], e_star)})
-        if "spring_rate_n_per_mm" in v:
-            margin = loads.spring_margin(f[0], f[2], w, v["moving_mass_kg"], v["spring_force_shut_n"], v["spring_rate_n_per_mm"], v["clearance_mm"])
-            i = int(np.argmin(margin))
-            rows[-1].update(least_spring_margin=float(margin[i]), least_spring_margin_angle_deg=float(curve.theta[i] / DEG),
-                            least_spring_margin_lift_mm=float(f[0][i]))
+                     "nose_stress_when_slow_mpa": None if contact.undercut else loads.hertz_line(force, 1 / bend, v["lobe_width_mm"], _e_star(v))})
     return rows
+
+
+def _with_spring(v, curve, contact, roller_radius, rows):
+    """Add each speed's least spring margin and greatest contact stress to its row. Returns the stress when running slowly."""
+    lift, acceleration = curve.f[0], curve.f[2]
+    gear = v["moving_mass_kg"], v["spring_force_shut_n"], v["spring_rate_n_per_mm"], v["clearance_mm"]
+
+    def place(name, i):
+        return {name + "_angle_deg": float(curve.theta[i] / DEG), name + "_lift_mm": float(lift[i])}
+
+    def peak(name, w, known):
+        if not known:
+            return {name + "_mpa": None, name + "_angle_deg": None, name + "_lift_mm": None}
+        force = loads.contact_force(lift, acceleration, w, *gear, angle=contact.angle)
+        stress = loads.contact_stress(force, contact.curvature, v["lobe_width_mm"], _e_star(v), roller_radius)
+        i = int(np.argmax(stress))
+        return {name + "_mpa": float(stress[i]), **place(name, i)}
+
+    for row in rows:
+        w = loads.cam_speed(row["cam_rpm"])
+        margin = loads.spring_margin(lift, acceleration, w, *gear)
+        i = int(np.argmin(margin))
+        # once the follower has left the cam, its landing decides the stress, and this model cannot give that
+        row.update(least_spring_margin=float(margin[i]), **place("least_spring_margin", i),
+                   **peak("peak_stress", w, margin[i] > 1 and not contact.undercut))
+    loaded = curve.theta[lift > v["clearance_mm"]] / DEG
+    return {"loaded_from_deg": float(loaded[0]), "loaded_to_deg": float(loaded[-1]), **peak("slow_peak", 0.0, not contact.undercut)}
+
+
+def _e_star(v):
+    return v["e_star_gpa"] * 1e9 if "e_star_gpa" in v else loads.STEEL_ON_STEEL
 
 
 def _spring_check(rows, wanted):
@@ -188,6 +220,15 @@ def _spring_check(rows, wanted):
     return {"name": "spring holds the follower", "ok": r["least_spring_margin"] >= wanted,
             "detail": "least margin %.2f against %.2f, at %g cam rpm, %s at %.2f mm lift"
             % (r["least_spring_margin"], wanted, r["cam_rpm"], from_nose(r["least_spring_margin_angle_deg"]), r["least_spring_margin_lift_mm"])}
+
+
+def _stress_check(slow, rows, limit):
+    known = [(slow["slow_peak_mpa"], slow["slow_peak_angle_deg"], "when running slowly")]
+    known += [(r["peak_stress_mpa"], r["peak_stress_angle_deg"], "at %g cam rpm" % r["cam_rpm"]) for r in rows if r["peak_stress_mpa"] is not None]
+    if known[0][0] is None:
+        return {"name": "contact stress", "ok": False, "detail": "not worked out, because the lobe would cross itself"}
+    most, angle, when = max(known)
+    return {"name": "contact stress", "ok": most <= limit, "detail": "up to %.0f MPa against a limit of %.0f, %s, %s" % (most, limit, when, from_nose(angle))}
 
 
 def from_nose(angle_deg):
