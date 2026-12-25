@@ -296,7 +296,10 @@ def _flexible(v, curve, opening, above):
                 w = loads.cam_speed(rpm)
                 m = dynamics.valve_motion(curve.theta, curve.f, w, *gear)
                 motions.append((stiffness, damping, rpm, m))
-                (least, angle), below = dynamics.least_force(m, curve.theta, curve.f, above)
+                main, below = dynamics.least_force(m, curve.theta, curve.f, above)
+                if main is None:
+                    raise CamError("running: valve_gear: with %g N/mm the valve never opens beyond the reference lift" % stiffness)
+                least, angle = main
                 speeds.append({"cam_rpm": rpm, "least_contact_force_n": least, "least_contact_force_angle_deg": angle / DEG,
                                "greatest_contact_force_n": float(m.force.max()),
                                "least_contact_force_near_seat_n": below[0] if below else None,
