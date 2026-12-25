@@ -198,6 +198,21 @@ class Loads(unittest.TestCase):
 
 
 class Springs(unittest.TestCase):
+    def test_nose_stress_uses_the_spring_given(self):
+        """By hand: 200 N with the valve shut and 20 N/mm over 9 - 0.15 mm of lift is 377 N at the nose, at any speed."""
+        def nose(**spring):
+            d = design(spec(running={**EXAMPLE["running"], **spring}))
+            top = int(np.argmax(d.curve.f[0]))
+            return d.report["running"], 1 / d.contact.curvature[top]
+        rows, radius = nose(spring_force_shut_n=200.0, spring_rate_n_per_mm=20.0)
+        for row in rows:
+            self.assertAlmostEqual(row["nose_stress_when_slow_mpa"], loads.hertz_line(377.0, radius, 14.0), delta=0.01)
+        stronger, _ = nose(spring_force_shut_n=400.0, spring_rate_n_per_mm=20.0)
+        self.assertGreater(stronger[0]["nose_stress_when_slow_mpa"], rows[0]["nose_stress_when_slow_mpa"])
+        plain, _ = nose()                  # with no spring given it is as before: under the least force that holds the follower
+        for row in plain:
+            self.assertAlmostEqual(row["nose_stress_when_slow_mpa"], loads.hertz_line(row["spring_force_at_nose_n"], radius, 14.0), places=6)
+
     def test_margin_by_hand(self):
         """0.1 kg at 300 radians a second, on a spring of 100 N and 10 N/mm. The lift is 5 + 5 cos(angle) mm.
 
@@ -318,9 +333,9 @@ class LobeStress(unittest.TestCase):
         self.assertAlmostEqual(got["slow_peak_angle_deg"], -46, delta=1)
         loaded = np.interp(np.array([got["loaded_from_deg"], got["loaded_to_deg"]]) * DEG, d.curve.theta, d.curve.f[0])
         self.assertTrue(np.allclose(loaded, 0.15, atol=1e-3))     # where the clearance is taken up
-        # the figure for the nose keeps its value and its meaning
-        self.assertEqual([r["nose_stress_when_slow_mpa"] for r in d.report["running"]],
-                         [r["nose_stress_when_slow_mpa"] for r in design(EXAMPLE).report["running"]])
+        # the nose's own figure is under the same spring, so the two can be compared
+        for r in d.report["running"]:
+            self.assertAlmostEqual(r["nose_stress_when_slow_mpa"], nose, places=6)
 
     def test_inertia_relieves_the_sharp_place(self):
         slow, fast = self.sprung().report["running"]

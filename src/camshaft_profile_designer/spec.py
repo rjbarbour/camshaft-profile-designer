@@ -277,14 +277,15 @@ def _at_speed(v, curve, contact, roller_radius):
     for rpm in v["cam_rpm"]:
         w = loads.cam_speed(rpm)
         force = loads.holding_force(v["moving_mass_kg"], curve.nose, w, v["spring_margin"])
+        pressing = float(loads.spring_force(f[0][top], v["spring_force_shut_n"], v["spring_rate_n_per_mm"], v["clearance_mm"])) if "spring_rate_n_per_mm" in v else force
         rows.append({"cam_rpm": rpm,
                      "peak_acceleration_m_s2": float(f[2].max() / 1000 * w * w),
                      "nose_deceleration_m_s2": float(curve.nose / 1000 * w * w),
                      "spring_force_at_nose_n": force,
                      "opening_velocity_m_s": float(abs(f[1][open_[0]]) / 1000 * w),
                      "seating_velocity_m_s": float(abs(f[1][open_[-1]]) / 1000 * w),
-                     # slow running is the worse case: no inertia relieves the spring
-                     "nose_stress_when_slow_mpa": None if contact.undercut else loads.hertz_line(force, 1 / bend, v["lobe_width_mm"], _e_star(v))})
+                     # slow running is the worse case: no inertia relieves the spring. Under the spring given, or else the least that holds
+                     "nose_stress_when_slow_mpa": None if contact.undercut else loads.hertz_line(pressing, 1 / bend, v["lobe_width_mm"], _e_star(v))})
     return rows
 
 
@@ -352,7 +353,10 @@ def _flexible(v, curve, opening, above):
                 w = loads.cam_speed(rpm)
                 m = dynamics.valve_motion(curve.theta, curve.f, w, *gear)
                 motions.append((stiffness, damping, rpm, m))
-                (least, angle), below = dynamics.least_force(m, curve.theta, curve.f, above)
+                main, below = dynamics.least_force(m, curve.theta, curve.f, above)
+                if main is None:
+                    raise CamError("running: valve_gear: with %g N/mm the valve never opens beyond the reference lift" % stiffness)
+                least, angle = main
                 speeds.append({"cam_rpm": rpm, "least_contact_force_n": least, "least_contact_force_angle_deg": angle / DEG,
                                "greatest_contact_force_n": float(m.force.max()),
                                "least_contact_force_near_seat_n": below[0] if below else None,
