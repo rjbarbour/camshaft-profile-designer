@@ -18,6 +18,7 @@ Guide for an agent that has been asked to design or check a camshaft lobe. The f
    | 0 | The lobe passes its checks | Read `limits` and `running` |
    | 1 | The lobe breaks a limit | Read `checks`; each failed one has `ok: false` and a `detail` |
    | 2 | No result | Standard error names the field or file that is wrong |
+   | 141 | The printed output was cut short, for example by `head` | Read all of it, or use the files from `--out`, which are complete |
 
 4. Add `--out FOLDER` to write `report.json`, `lift.csv`, `outline.csv` and `outline.dxf`.
 

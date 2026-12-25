@@ -265,14 +265,24 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(self.run_it("design", "no-such-file.json")[0], 2)
 
     def test_stops_quietly_when_nothing_reads_the_output(self):
-        """As when piped to head. The exit code still says whether the lobe passed."""
-        sharp, flat = str(ROOT / "examples/too-sharp.json"), str(ROOT / "examples/flat.json")
-        for args, want in ((["example"], 0), (["design", flat], 0), (["design", flat, "--json"], 0), (["design", sharp], 1)):
+        """As when piped to head."""
+        flat = str(ROOT / "examples/flat.json")
+        for args in (["example"], ["design", flat], ["design", flat, "--json"]):
             with self.subTest(args):
                 done = self.with_closed_pipe(args, "stdout")
-                self.assertEqual((done.returncode, done.stderr), (want, b""))
+                self.assertEqual((done.returncode, done.stderr), (141, b""))
+
+    def test_files_are_complete_when_nothing_reads_the_output(self):
+        with tempfile.TemporaryDirectory() as whole, tempfile.TemporaryDirectory() as cut:
+            args = ["design", str(ROOT / "examples/flat.json"), "--json", "-o"]
+            self.assertEqual(self.run_it(*args, whole)[0], 0)
+            self.assertEqual(self.with_closed_pipe([*args, cut], "stdout").returncode, 141)
+            contents = [{p.name: p.read_text() for p in Path(folder).iterdir()} for folder in (whole, cut)]
+            self.assertEqual(len(contents[0]), 4)
+            self.assertEqual(*contents)
 
     def test_files_are_written_when_nothing_reads_the_messages(self):
+        """The report itself was read, so the exit code still says whether the lobe passed."""
         with tempfile.TemporaryDirectory() as folder:
             done = self.with_closed_pipe(["design", str(ROOT / "examples/too-sharp.json"), "-o", folder], "stderr")
             self.assertEqual(done.returncode, 1)

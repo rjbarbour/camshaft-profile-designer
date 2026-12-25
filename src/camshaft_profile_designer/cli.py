@@ -1,7 +1,8 @@
 """Command line.
 
 Exit codes: 0 the lobe passes its checks; 1 it breaks a limit; 2 the
-specification or a file is wrong, so there is no result.
+specification or a file is wrong, so there is no result; 141 whatever was
+reading standard output stopped before the end, as head does.
 """
 import argparse
 import json
@@ -12,6 +13,8 @@ from pathlib import Path
 from . import __version__, export
 from .errors import CamError
 from .spec import design
+
+CUT_SHORT = 141            # what a shell reports for a program stopped by a closed pipe
 
 EXAMPLE = {
     "lift_mm": 9.0, "base_radius_mm": 17.0, "reference_lift_mm": 1.0, "duration_deg": 120.0, "rotation": "clockwise",
@@ -39,13 +42,15 @@ def summary(report):
 
 
 def _say(text, stream):
-    """Print, and carry on quietly if the reader has gone, as when output is piped to head."""
+    """Print, and return whether it was read. False, quietly, if the reader has gone, as when output is piped to head."""
     try:
         print(text, file=stream, flush=True)
+        return True
     except BrokenPipeError:                # what is left must go somewhere, or Python complains again as it exits
         nowhere = os.open(os.devnull, os.O_WRONLY)
         os.dup2(nowhere, stream.fileno())
         os.close(nowhere)
+        return False
 
 
 def main(argv=None):
@@ -59,8 +64,7 @@ def main(argv=None):
     d.add_argument("--json", action="store_true", help="print the report as JSON instead of a summary")
     args = ap.parse_args(argv)
     if args.command == "example":
-        _say(json.dumps(EXAMPLE, indent=2), sys.stdout)
-        return 0
+        return 0 if _say(json.dumps(EXAMPLE, indent=2), sys.stdout) else CUT_SHORT
     try:
         text = sys.stdin.read() if args.spec == "-" else Path(args.spec).read_text(encoding="utf-8")
         result = design(json.loads(text))
@@ -81,5 +85,6 @@ def main(argv=None):
     except (CamError, OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
         _say("camshaft-profile-designer: %s" % e, sys.stderr)
         return 2
-    _say(report if args.json else summary(result.report), sys.stdout)
+    if not _say(report if args.json else summary(result.report), sys.stdout):
+        return CUT_SHORT
     return 0 if result.ok else 1
