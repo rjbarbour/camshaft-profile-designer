@@ -167,14 +167,15 @@ def _at_speed(v, curve, contact, roller_radius):
     for rpm in v["cam_rpm"]:
         w = loads.cam_speed(rpm)
         force = loads.holding_force(v["moving_mass_kg"], curve.nose, w, v["spring_margin"])
+        pressing = float(loads.spring_force(f[0][top], v["spring_force_shut_n"], v["spring_rate_n_per_mm"], v["clearance_mm"])) if "spring_rate_n_per_mm" in v else force
         rows.append({"cam_rpm": rpm,
                      "peak_acceleration_m_s2": float(f[2].max() / 1000 * w * w),
                      "nose_deceleration_m_s2": float(curve.nose / 1000 * w * w),
                      "spring_force_at_nose_n": force,
                      "opening_velocity_m_s": float(abs(f[1][open_[0]]) / 1000 * w),
                      "seating_velocity_m_s": float(abs(f[1][open_[-1]]) / 1000 * w),
-                     # slow running is the worse case: no inertia relieves the spring
-                     "nose_stress_when_slow_mpa": None if contact.undercut else loads.hertz_line(force, 1 / bend, v["lobe_width_mm"], e_star)})
+                     # slow running is the worse case: no inertia relieves the spring. Under the spring given, or else the least that holds
+                     "nose_stress_when_slow_mpa": None if contact.undercut else loads.hertz_line(pressing, 1 / bend, v["lobe_width_mm"], e_star)})
         if "spring_rate_n_per_mm" in v:
             margin = loads.spring_margin(f[0], f[2], w, v["moving_mass_kg"], v["spring_force_shut_n"], v["spring_rate_n_per_mm"], v["clearance_mm"])
             i = int(np.argmin(margin))

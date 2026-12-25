@@ -143,7 +143,7 @@ A flat follower needs a lobe that is convex everywhere. Its contact point moves 
 
 - The follower must move in a straight line through the cam's centre. An offset follower or a swinging rocker needs other geometry. A curved pad counts as a roller of the same radius if its arc is centred on the line of travel.
 - There is one family of lift curve. It cannot yet read a measured or published lift table; that is the first planned feature.
-- Contact stress is given only for slow running, when no inertia relieves the spring.
+- Contact stress is given only for the nose and for slow running, when no inertia relieves the spring. It is under your spring if you give one, and otherwise under the least force that would hold the follower there.
 - The spring check is not a spring design. It takes the valve gear as rigid, the spring as moving in a straight line with the valve, and all the moving mass as moving with the follower.
 
 ## Compared with published cams
