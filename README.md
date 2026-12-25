@@ -43,10 +43,16 @@ A lobe can pass and still be sharp. Read `Sharpest convex radius` in the summary
 ### Will my valve springs control this cam?
 
 ```sh
-camshaft-profile-designer design examples/flat.json
+camshaft-profile-designer design examples/weak-spring.json
 ```
 
-Set `cam_rpm`, `moving_mass_kg` and `spring_margin` under `running`. The summary then gives the least spring force at the nose for each speed, such as `At 3000 cam rpm: spring at least 203 N at the nose`. Compare that with your spring's force at full lift. `cam_rpm` is half the crank speed on a four-stroke. This is a first check at the nose only: it does not cover the rest of the lift curve, spring surge or valve bounce.
+Under `running`, set `cam_rpm`, `moving_mass_kg` and `spring_margin`, then your spring's force with the valve shut and its rate. `cam_rpm` is half the crank speed on a four-stroke; include any overspeed you want covered. The tool compares the spring's force with the force needed to hold the follower on the cam, wherever the valve is open and slowing down. This example has a 200 N, 20 N/mm spring:
+
+```text
+FAIL  spring holds the follower: least margin 1.29 against 1.30, at 3500 cam rpm, 46.4 deg before the nose at 3.81 mm lift
+```
+
+It would pass at the nose, where the margin is 1.77. It fails before the nose, because there the deceleration is already at its full value and the spring is less compressed. If you have not chosen a spring, leave its two fields out: the summary gives the least force needed at the nose for each speed, but a spring that meets it can still fail elsewhere. Neither figure covers spring surge or valve bounce.
 
 ### How do I export a cam lobe to DXF?
 
@@ -85,11 +91,20 @@ lobe.curve.theta, lobe.curve.f   # cam angle, and seven rows from lift to pop, i
 lobe.outline                 # closed loop of x, y points
 ```
 
+The spring check also works on a lift curve from elsewhere, such as one from your own rocker geometry:
+
+```python
+from camshaft_profile_designer import loads
+
+# arrays of valve lift, mm, and acceleration, mm per radian squared; infinite where the spring is not needed
+margin = loads.spring_margin(lift, acceleration, loads.cam_speed(3500), mass_kg, force_shut_n, rate_n_per_mm, clearance_mm)
+```
+
 An app or a program in another language can run the command with `--json`, or take the specification and report as they are and call the library. The library does no printing, plotting or file writing. `export.py` returns file contents as text.
 
 ## Specification
 
-Lengths are millimetres and angles are degrees of cam rotation, which on a four-stroke is half the crank's. [`examples/`](examples/) has one for a flat follower, one for a roller and one that fails. Every figure in them is assumed, for illustration. Names that begin with `_` are ignored, so they can hold notes.
+Lengths are millimetres and angles are degrees of cam rotation, which on a four-stroke is half the crank's. [`examples/`](examples/) has one for a flat follower, one for a roller, and two that fail. Every figure in them is assumed, for illustration. Names that begin with `_` are ignored, so they can hold notes.
 
 | Field | Meaning |
 |---|---|
@@ -100,7 +115,7 @@ Lengths are millimetres and angles are degrees of cam rotation, which on a four-
 | `closing` | Shape of the closing side. Leave it out for a symmetrical lobe |
 | `follower` | `{"type": "flat", "radius_mm": …}` or `{"type": "roller", "radius_mm": …, "max_pressure_angle_deg": …}`. A flat follower's radius and a roller's angle limit are optional; without them that check is not made |
 | `rotation` | `clockwise` or `anticlockwise`: the way the cam turns, seen in the outline's x, y view. Clockwise if left out. It matters only when the sides differ |
-| `running` | Optional: `cam_rpm` (a list), `moving_mass_kg`, `spring_margin`, `clearance_mm`, `lobe_width_mm`, and `e_star_gpa` for the pair of materials (steel on steel if left out) |
+| `running` | Optional: `cam_rpm` (a list), `moving_mass_kg`, `spring_margin`, `clearance_mm`, `lobe_width_mm`, and `e_star_gpa` for the pair of materials (steel on steel if left out). For a check of the spring, also give both `spring_force_shut_n`, its force with the valve shut, and `spring_rate_n_per_mm` |
 
 Each side has:
 
@@ -129,7 +144,7 @@ A flat follower needs a lobe that is convex everywhere. Its contact point moves 
 - The follower must move in a straight line through the cam's centre. An offset follower or a swinging rocker needs other geometry. A curved pad counts as a roller of the same radius if its arc is centred on the line of travel.
 - There is one family of lift curve. It cannot yet read a measured or published lift table; that is the first planned feature.
 - Contact stress is given only for slow running, when no inertia relieves the spring.
-- Spring force is the least that holds the follower down over the nose, times the margin given. It is not a spring design.
+- The spring check is not a spring design. It takes the valve gear as rigid, the spring as moving in a straight line with the valve, and all the moving mass as moving with the follower.
 
 ## Compared with published cams
 

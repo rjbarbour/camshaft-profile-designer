@@ -24,7 +24,8 @@ SIDE = {"ramp_blend_deg": (True, 0, False), "ramp_hold_deg": (True, 0, True), "r
 FLAT = {"radius_mm": (False, 0, False)}
 ROLLER = {"radius_mm": (True, 0, False), "max_pressure_angle_deg": (False, 0, False)}
 RUNNING = {"moving_mass_kg": (True, 0, False), "spring_margin": (True, 1, True), "clearance_mm": (True, 0, True),
-           "lobe_width_mm": (True, 0, False), "e_star_gpa": (False, 0, False)}
+           "lobe_width_mm": (True, 0, False), "e_star_gpa": (False, 0, False),
+           "spring_force_shut_n": (False, 0, False), "spring_rate_n_per_mm": (False, 0, True)}
 
 
 @dataclass(frozen=True)
@@ -138,6 +139,8 @@ def design(spec):
     }
     if running:
         report["running"] = _at_speed(running, curve, contact, size.get("radius_mm") if kind == "roller" else None)
+        if "spring_rate_n_per_mm" in running:
+            checks.append(_spring_check(report["running"], running["spring_margin"]))
     return Design(curve, contact, outline, report)
 
 
@@ -149,6 +152,8 @@ def _running(given, lift):
     v["cam_rpm"] = [_number("running: cam_rpm", s, 0, False) for s in speeds]
     if v["clearance_mm"] >= lift:
         raise CamError("running: clearance_mm must be less than lift_mm")
+    if ("spring_force_shut_n" in v) != ("spring_rate_n_per_mm" in v):
+        raise CamError("running: a spring needs both spring_force_shut_n and spring_rate_n_per_mm")
     return v
 
 
@@ -170,4 +175,20 @@ def _at_speed(v, curve, contact, roller_radius):
                      "seating_velocity_m_s": float(abs(f[1][open_[-1]]) / 1000 * w),
                      # slow running is the worse case: no inertia relieves the spring
                      "nose_stress_when_slow_mpa": None if contact.undercut else loads.hertz_line(force, 1 / bend, v["lobe_width_mm"], e_star)})
+        if "spring_rate_n_per_mm" in v:
+            margin = loads.spring_margin(f[0], f[2], w, v["moving_mass_kg"], v["spring_force_shut_n"], v["spring_rate_n_per_mm"], v["clearance_mm"])
+            i = int(np.argmin(margin))
+            rows[-1].update(least_spring_margin=float(margin[i]), least_spring_margin_angle_deg=float(curve.theta[i] / DEG),
+                            least_spring_margin_lift_mm=float(f[0][i]))
     return rows
+
+
+def _spring_check(rows, wanted):
+    r = min(rows, key=lambda r: r["least_spring_margin"])
+    return {"name": "spring holds the follower", "ok": r["least_spring_margin"] >= wanted,
+            "detail": "least margin %.2f against %.2f, at %g cam rpm, %s at %.2f mm lift"
+            % (r["least_spring_margin"], wanted, r["cam_rpm"], from_nose(r["least_spring_margin_angle_deg"]), r["least_spring_margin_lift_mm"])}
+
+
+def from_nose(angle_deg):
+    return "%.1f deg %s the nose" % (abs(angle_deg), "before" if angle_deg < 0 else "after")

@@ -197,6 +197,69 @@ class Loads(unittest.TestCase):
         self.assertAlmostEqual(loads.hertz_line(1000, 10, 10, 115e9), math.sqrt(1e5 * 115e9 / (math.pi * 0.01)) / 1e6)
 
 
+class Springs(unittest.TestCase):
+    def test_margin_by_hand(self):
+        """0.1 kg at 300 radians a second, on a spring of 100 N and 10 N/mm. The lift is 5 + 5 cos(angle) mm.
+
+        Top:    lift 10,  spring 100 + 100 = 200 N, inertia 0.1 x 0.005  x 90000 = 45 N,   margin 4.444
+        60 deg: lift 7.5, spring 100 + 75  = 175 N, inertia 0.1 x 0.0025 x 90000 = 22.5 N, margin 7.778
+        120:    lift 2.5, but the acceleration is upward, so the spring is not needed
+        """
+        lifts, accelerations = np.array([10, 7.5, 2.5]), np.array([-5, -2.5, 2.5])
+        got = loads.spring_margin(lifts, accelerations, 300.0, 0.1, 100.0, 10.0)
+        self.assertAlmostEqual(got[0], 200 / 45)
+        self.assertAlmostEqual(got[1], 175 / 22.5)
+        self.assertEqual(got[2], math.inf)
+        # 0.5 mm of clearance is taken up before the spring is compressed: 195 N at the top
+        self.assertAlmostEqual(loads.spring_margin(lifts, accelerations, 300.0, 0.1, 100.0, 10.0, 0.5)[0], 195 / 45)
+        # with the valve still shut the spring presses on its seat, not on the follower, so there is no margin to give
+        self.assertEqual(loads.spring_margin(lifts, accelerations, 300.0, 0.1, 100.0, 10.0, 8.0)[1], math.inf)
+
+    def test_least_margin_is_not_always_at_the_nose(self):
+        """Constant deceleration, 40 mm per radian squared: 360 N at 0.1 kg and 300 radians a second. The spring is weakest at the least lift."""
+        th = np.linspace(-0.5, 0.5, 101)
+        got = loads.spring_margin(10 - 20 * th ** 2, np.full(101, -40.0), 300.0, 0.1, 100.0, 10.0)
+        self.assertEqual(int(np.argmin(got)) % 100, 0)
+        self.assertAlmostEqual(got.min(), 150 / 360)
+        self.assertAlmostEqual(got[50], 200 / 360)
+
+    def sprung(self, force=200.0, rate=20.0, **changes):
+        return design(spec(running={**EXAMPLE["running"], "cam_rpm": [1000, 3500], "spring_force_shut_n": force, "spring_rate_n_per_mm": rate, **changes}))
+
+    def test_report_against_the_lift_alone(self):
+        """The least margin worked again from the table of lift, with acceleration by differences and force point by point."""
+        d = self.sprung()
+        at = np.arange(-90, 90.05, 0.1)
+        s = np.interp(at * DEG, d.curve.theta, d.curve.f[0])
+        for row in d.report["running"]:
+            step_time = 0.1 / (row["cam_rpm"] * 6)                    # seconds for 0.1 deg
+            least = min(((200 + 20 * (s[i] - 0.15)) / (-0.1 * a), at[i], s[i]) for i in range(1, len(at) - 1)
+                        if s[i] > 0.15 and (a := (s[i + 1] - 2 * s[i] + s[i - 1]) / 1000 / step_time ** 2) < -1)
+            self.assertAlmostEqual(row["least_spring_margin"] / least[0], 1, delta=2e-3)
+            self.assertAlmostEqual(row["least_spring_margin_angle_deg"], least[1], delta=0.5)
+            self.assertAlmostEqual(row["least_spring_margin_lift_mm"], least[2], delta=0.1)
+
+    def test_a_spring_can_pass_at_the_nose_and_fail_before_it(self):
+        d = self.sprung()
+        row, check = d.report["running"][1], d.report["checks"][-1]
+        self.assertGreater((200 + 20 * 8.85) / (row["spring_force_at_nose_n"] / 1.3), 1.3)
+        self.assertLess(row["least_spring_margin"], 1.3)
+        self.assertEqual((check["name"], check["ok"], d.ok), ("spring holds the follower", False, False))
+        self.assertTrue(self.sprung(force=210.0).ok)
+        self.assertTrue(self.sprung(cam_rpm=[3400]).ok)
+
+    def test_reports_without_a_spring_are_as_before(self):
+        d = design(EXAMPLE)
+        self.assertEqual(set(d.report["running"][0]), {"cam_rpm", "peak_acceleration_m_s2", "nose_deceleration_m_s2", "spring_force_at_nose_n",
+                                                       "opening_velocity_m_s", "seating_velocity_m_s", "nose_stress_when_slow_mpa"})
+        self.assertEqual(len(d.report["checks"]), 2)
+
+    def test_force_and_rate_go_together(self):
+        for name in ("spring_force_shut_n", "spring_rate_n_per_mm"):
+            with self.subTest(name), self.assertRaisesRegex(CamError, "both"):
+                design(spec(running={**EXAMPLE["running"], name: 100.0}))
+
+
 class Specifications(unittest.TestCase):
     def test_mistakes_are_named(self):
         bad = {"lift_mm": [-1, True, "9", float("nan"), None], "duration_deg": [10, 500], "reference_lift_mm": [9.0, 0.1],
@@ -226,11 +289,17 @@ class CommandLine(unittest.TestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_too_sharp_example_fails_as_the_readme_says(self):
-        code, out, _ = self.run_it("design", str(ROOT / "examples/too-sharp.json"))
+        self.fails_as_shown("examples/too-sharp.json", 2)
+
+    def test_weak_spring_example_fails_as_the_readme_says(self):
+        self.fails_as_shown("examples/weak-spring.json", 1)
+
+    def fails_as_shown(self, example, failures):
+        code, out, _ = self.run_it("design", str(ROOT / example))
         self.assertEqual(code, 1)
         shown = (ROOT / "README.md").read_text(encoding="utf-8")
         failed = [line for line in out.splitlines() if line.startswith("FAIL")]
-        self.assertEqual(len(failed), 2)
+        self.assertEqual(len(failed), failures)
         for line in failed:
             self.assertIn(line, shown)
 
