@@ -71,7 +71,7 @@ Yes. The specification and the report are plain JSON, and the exit code says whe
 
 ## Command line and Python
 
-`design` prints a summary and writes `report.json`, `lift.csv`, `outline.csv` and `outline.dxf` to the folder. Add `--json` to print the report as JSON, or give `-` as the file to read the specification from standard input. The exit code is 0 if the lobe passes its checks, 1 if it breaks a limit and 2 if there is no result because the specification or a file is wrong.
+`design` prints a summary and writes `report.json`, `lift.csv`, `outline.csv` and `outline.dxf` to the folder. Add `--json` to print the report as JSON, or give `-` as the file to read the specification from standard input. The exit code is 0 if the lobe passes its checks, 1 if it breaks a limit and 2 if there is no result because the specification or a file is wrong. It stays the same if output is cut short, for example by `head`.
 
 From Python:
 

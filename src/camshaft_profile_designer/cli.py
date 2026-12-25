@@ -5,6 +5,7 @@ specification or a file is wrong, so there is no result.
 """
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -37,6 +38,16 @@ def summary(report):
     return "\n".join(out)
 
 
+def _say(text, stream):
+    """Print, and carry on quietly if the reader has gone, as when output is piped to head."""
+    try:
+        print(text, file=stream, flush=True)
+    except BrokenPipeError:                # what is left must go somewhere, or Python complains again as it exits
+        nowhere = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(nowhere, stream.fileno())
+        os.close(nowhere)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="camshaft-profile-designer", description="Design and check a cam lobe from a JSON specification.")
     ap.add_argument("--version", action="version", version=__version__)
@@ -48,7 +59,7 @@ def main(argv=None):
     d.add_argument("--json", action="store_true", help="print the report as JSON instead of a summary")
     args = ap.parse_args(argv)
     if args.command == "example":
-        print(json.dumps(EXAMPLE, indent=2))
+        _say(json.dumps(EXAMPLE, indent=2), sys.stdout)
         return 0
     try:
         text = sys.stdin.read() if args.spec == "-" else Path(args.spec).read_text(encoding="utf-8")
@@ -64,11 +75,11 @@ def main(argv=None):
             else:                          # do not leave an earlier lobe's outline beside this report
                 for name in outlines:
                     (folder / name).unlink(missing_ok=True)
-                print("camshaft-profile-designer: no outline written, because the lobe would cross itself", file=sys.stderr)
+                _say("camshaft-profile-designer: no outline written, because the lobe would cross itself", sys.stderr)
             for name, content in files.items():
                 (folder / name).write_text(content, encoding="utf-8")
     except (CamError, OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-        print("camshaft-profile-designer: %s" % e, file=sys.stderr)
+        _say("camshaft-profile-designer: %s" % e, sys.stderr)
         return 2
-    print(report if args.json else summary(result.report))
+    _say(report if args.json else summary(result.report), sys.stdout)
     return 0 if result.ok else 1

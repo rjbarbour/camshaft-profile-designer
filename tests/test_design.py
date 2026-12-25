@@ -4,6 +4,8 @@ import copy
 import io
 import json
 import math
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -261,6 +263,30 @@ class CommandLine(unittest.TestCase):
             self.assertEqual((code, out), (2, ""))
             self.assertTrue(err.startswith("camshaft-profile-designer: "))
         self.assertEqual(self.run_it("design", "no-such-file.json")[0], 2)
+
+    def test_stops_quietly_when_nothing_reads_the_output(self):
+        """As when piped to head. The exit code still says whether the lobe passed."""
+        sharp, flat = str(ROOT / "examples/too-sharp.json"), str(ROOT / "examples/flat.json")
+        for args, want in ((["example"], 0), (["design", flat], 0), (["design", flat, "--json"], 0), (["design", sharp], 1)):
+            with self.subTest(args):
+                done = self.with_closed_pipe(args, "stdout")
+                self.assertEqual((done.returncode, done.stderr), (want, b""))
+
+    def test_files_are_written_when_nothing_reads_the_messages(self):
+        with tempfile.TemporaryDirectory() as folder:
+            done = self.with_closed_pipe(["design", str(ROOT / "examples/too-sharp.json"), "-o", folder], "stderr")
+            self.assertEqual(done.returncode, 1)
+            self.assertEqual({p.name for p in Path(folder).iterdir()}, {"report.json", "lift.csv"})
+
+    def with_closed_pipe(self, args, stream):
+        """Run the command in its own process, with one of its outputs a pipe whose reader has gone."""
+        read, write = os.pipe()
+        os.close(read)
+        try:
+            return subprocess.run([sys.executable, "-m", "camshaft_profile_designer", *args], env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+                                  **{"stdout": subprocess.PIPE, "stderr": subprocess.PIPE, stream: write})
+        finally:
+            os.close(write)
 
 
 if __name__ == "__main__":
