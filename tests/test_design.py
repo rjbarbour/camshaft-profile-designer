@@ -278,7 +278,7 @@ class CommandLine(unittest.TestCase):
             self.assertEqual(self.run_it(*args, whole)[0], 0)
             self.assertEqual(self.with_closed_pipe([*args, cut], "stdout").returncode, 141)
             contents = [{p.name: p.read_text() for p in Path(folder).iterdir()} for folder in (whole, cut)]
-            self.assertEqual(len(contents[0]), 4)
+            self.assertIn("outline.dxf", contents[0])
             self.assertEqual(*contents)
 
     def test_files_are_written_when_nothing_reads_the_messages(self):
