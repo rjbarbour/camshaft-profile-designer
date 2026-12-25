@@ -118,7 +118,7 @@ In the outline the cam's centre is at 0, 0 and the nose is on the x axis. DXF re
 
 ## How it works
 
-Each side is a ramp at constant velocity, one pulse of positive acceleration, and a deceleration that builds up to a constant value over the nose. Every change follows a polynomial step whose first four derivatives are zero at both ends, so the acceleration and its first four derivatives have no jumps. The heights of the pulse and the deceleration are solved so that the follower reaches full lift at rest. The main angle is solved so that the duration is the one asked for, to within 0.05°.
+Each side is a ramp at constant velocity, one pulse of positive acceleration, and a deceleration that builds up to a constant value over the nose. Every change follows a polynomial step whose first four derivatives are zero at both ends, so the acceleration and its first four derivatives have no jumps. The heights of the pulse and the deceleration are solved so that the follower reaches full lift at rest. The main angle is solved so that the duration is the one asked for, to within 0.001°.
 
 When the two sides differ, the tool chooses how the duration is split between them. Only one split gives both sides the same deceleration at the nose, and any other would leave a step in acceleration there.
 
