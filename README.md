@@ -157,7 +157,7 @@ The force between lobe and follower is the spring's plus the moving mass times i
 - The follower must move in a straight line through the cam's centre. An offset follower or a swinging rocker needs other geometry. A curved pad counts as a roller of the same radius if its arc is centred on the line of travel.
 - There is one family of lift curve. It cannot yet read a measured or published lift table; that is the first planned feature.
 - Contact stress is that of a line contact between smooth, dry parts. It is given only where the valve is open and the follower loaded, from `loaded_from_deg` to `loaded_to_deg`, and at a speed only if the follower stays on the cam throughout. It takes no account of friction, oil film, wear or loading at the edges, and a lower figure alone does not mean a longer life.
-- `nose_stress_when_slow_mpa` is for the nose only, under the least spring force that would hold the follower there at that speed. With your own spring given, `contact_stress` replaces it as a guide.
+- `nose_stress_when_slow_mpa` is for the nose only and for slow running: under your spring if you give one, and otherwise under the least spring force that would hold the follower there at that speed. `contact_stress` covers the whole lobe.
 - The spring check is not a spring design. It takes the valve gear as rigid, the spring as moving in a straight line with the valve, and all the moving mass as moving with the follower.
 
 ## Compared with published cams
