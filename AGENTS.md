@@ -36,6 +36,7 @@ Lengths are millimetres. Angles are degrees of **cam** rotation and speeds are *
 | `checks` | `name`, `ok` and `detail` for each check |
 | `running` | One entry for each speed: accelerations, least spring force at the nose, seating velocity and slow-running contact stress. Present only if the specification has `running`. With a spring given, also `least_spring_margin` over the whole lift curve, with its cam angle from the nose (negative on the opening side) and lift, and `peak_stress_mpa`, which is `null` if the follower leaves the cam at that speed |
 | `contact_stress` | Present only with a spring: greatest stress when running slowly, `slow_peak_mpa`, with its cam angle and lift, and the angles between which the follower is loaded |
+| `flexible_valve_gear` | One entry for each stiffness and damping: natural frequency, contact force at each speed, the opening build-up in vibration periods, and `contact_lost_from_cam_rpm`, which is `null` if contact held up to `searched_to_cam_rpm`. Present only if `running` has `valve_gear` |
 
 ## What to tell the person
 
@@ -44,6 +45,7 @@ Lengths are millimetres. Angles are degrees of **cam** rotation and speeds are *
 - Whether you gave a spring. Without one, the report has only the least force needed at the nose, and a spring that meets it can still lose the follower elsewhere. Do not invent a spring's figures; ask for them.
 - That the tool has no contact stress limit of its own. Do not supply one from memory; ask for one, and set `contact_stress_limit_mpa`.
 - That the spring check takes the valve gear as rigid. It does not cover surge or bounce.
+- That the flexible valve gear check is a screen. Its stiffness and damping must come from the person; do not invent them. If they are guesses, say so, give a range, and do not report the speed at which contact is lost as a limit for the engine.
 - That a cam grinder should check any lobe before it is cut, and that `job-sheet.txt` ends with what to confirm. Do not state tolerances or a grinder's requirements that nobody has given you.
 
 ## What it cannot do

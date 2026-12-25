@@ -1,4 +1,6 @@
 """Flexible valve gear, against exact answers and a separate step-by-step solution."""
+import copy
+import json
 import math
 import sys
 import unittest
@@ -8,7 +10,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from camshaft_profile_designer import CamError, design, dynamics, loads  # noqa: E402
+from camshaft_profile_designer import CamError, design, dynamics, export, loads  # noqa: E402
 from camshaft_profile_designer.cli import EXAMPLE  # noqa: E402
 
 MASS, SEAT, RATE = 0.1, 250.0, 40.0        # kg, N, N/mm
@@ -105,6 +107,52 @@ class FlexibleValveGear(unittest.TestCase):
         for k, zeta in ((10.0, 0.05), (20000.0, 1.0), (20000.0, -0.1)):
             with self.subTest(k=k, zeta=zeta), self.assertRaises(CamError):
                 dynamics.valve_motion(self.curve.theta, self.curve.f, 100.0, MASS, k, zeta, SEAT, RATE)
+
+
+class InASpecification(unittest.TestCase):
+    given = json.loads((Path(__file__).resolve().parents[1] / "examples/flexible.json").read_text(encoding="utf-8"))
+
+    def with_gear(self, gear, **changes):
+        out = copy.deepcopy(self.given)
+        out["running"].update(changes, valve_gear=gear)
+        return design(out)
+
+    def test_every_case_is_reported_and_the_worst_decides(self):
+        d = design(self.given)
+        rows, check = d.report["flexible_valve_gear"], d.report["checks"][-1]
+        self.assertEqual([r["stiffness_n_per_mm"] for r in rows], [10000, 20000, 50000])
+        self.assertLess(rows[0]["speeds"][0]["least_contact_force_n"], 0)
+        self.assertGreater(rows[2]["speeds"][0]["least_contact_force_n"], 0)
+        self.assertGreater(d.report["running"][0]["least_spring_margin"], 2)     # the rigid sum sees nothing wrong
+        self.assertEqual((check["name"], check["ok"], d.ok), ("contact with flexible valve gear", False, False))
+        self.assertIn("screen", check["detail"])
+        self.assertTrue(self.with_gear({"stiffness_n_per_mm": [50000], "damping": [0.05]}).ok)
+        json.dumps(d.report, allow_nan=False)
+
+    def test_build_up_time_by_hand(self):
+        """At 3000 cam rpm a degree takes 1/18000 s. The mass is on 20000 + 40 N/mm."""
+        d = self.with_gear({"stiffness_n_per_mm": [20000], "damping": [0.05]})
+        row = d.report["flexible_valve_gear"][0]
+        frequency = math.sqrt(20040e3 / 0.1) / (2 * math.pi)
+        degrees = 0.15 * d.report["shape"]["opening_main_angle_deg"]
+        self.assertAlmostEqual(row["natural_frequency_hz"], frequency)
+        self.assertAlmostEqual(row["speeds"][0]["opening_build_up_periods"], degrees / 18000 * frequency)
+
+    def test_motion_can_be_exported(self):
+        d = self.with_gear({"stiffness_n_per_mm": [20000, 50000], "damping": [0.05]})
+        table = np.loadtxt(export.motion_csv(d.motions).splitlines(), delimiter=",", skiprows=1)
+        self.assertEqual(set(table[:, 0]), {20000, 50000})
+        self.assertAlmostEqual(table[:, 4].max(), 8.85, delta=0.05)           # the lift less the clearance, near enough
+
+    def test_mistakes_are_named(self):
+        for gear in ({}, [], {"stiffness_n_per_mm": 20000, "damping": [0.05]}, {"stiffness_n_per_mm": [20000]}, {"stiffness_n_per_mm": [0], "damping": [0.05]},
+                     {"stiffness_n_per_mm": [20000], "damping": [1]}, {"stiffness_n_per_mm": [20000], "damping": [0.05], "stifness": 1}):
+            with self.subTest(gear), self.assertRaisesRegex(CamError, "valve_gear"):
+                self.with_gear(gear)
+        out = copy.deepcopy(self.given)
+        del out["running"]["spring_force_shut_n"], out["running"]["spring_rate_n_per_mm"]
+        with self.assertRaisesRegex(CamError, "needs a spring"):
+            design(out)
 
 
 if __name__ == "__main__":
