@@ -84,7 +84,7 @@ def job_sheet(spec, report):
               "lift-table.csv: cam angle and lift for one full turn, every %g deg" % grinding.get("table_step_deg", 1.0),
               "lift.csv: lift and its six derivatives, every 0.5 deg, off the base circle only",
               "outline.csv and outline.dxf: the finished lobe, cam centre at 0, 0, in millimetres",
-              "", "TO CONFIRM WITH THE GRINDER BEFORE CUTTING", "No grinder has been asked about any of these.",
+              "", "TO CONFIRM WITH THE GRINDER BEFORE CUTTING",
               "- That the follower type and radius, base circle and lobe width above match the parts.",
               "- Which end of the shaft the rotation is seen from.",
               "- That the lift table's step, zero and direction suit the machine.",
