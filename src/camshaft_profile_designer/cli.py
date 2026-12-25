@@ -48,7 +48,7 @@ def main(argv=None):
     sub.add_parser("example", help="print an example specification")
     d = sub.add_parser("design", help="design the lobe and check it")
     d.add_argument("spec", help="specification file, or - to read it from standard input")
-    d.add_argument("-o", "--out", metavar="FOLDER", help="write report.json, lift.csv, outline.csv and outline.dxf here")
+    d.add_argument("-o", "--out", metavar="FOLDER", help="write the report, lift, outline and job sheet files here")
     d.add_argument("--json", action="store_true", help="print the report as JSON instead of a summary")
     args = ap.parse_args(argv)
     if args.command == "example":
@@ -56,13 +56,16 @@ def main(argv=None):
         return 0
     try:
         text = sys.stdin.read() if args.spec == "-" else Path(args.spec).read_text(encoding="utf-8")
-        result = design(json.loads(text))
+        given = json.loads(text)
+        result = design(given)
         report = json.dumps(result.report, indent=2, allow_nan=False)
         if args.out:
             folder = Path(args.out)
             folder.mkdir(parents=True, exist_ok=True)
             files = {"report.json": report + "\n", "lift.csv": export.lift_csv(result.curve.theta, result.curve.f)}
-            outlines = {"outline.csv": export.outline_csv(result.outline), "outline.dxf": export.outline_dxf(result.outline)}
+            outlines = {"outline.csv": export.outline_csv(result.outline), "outline.dxf": export.outline_dxf(result.outline),
+                        "lift-table.csv": export.lift_table(result.curve.theta, result.curve.f, (given.get("grinding") or {}).get("table_step_deg", 1.0)),
+                        "job-sheet.txt": export.job_sheet(given, result.report)}
             if result.report["checks"][0]["ok"]:
                 files.update(outlines)
             else:                          # do not leave an earlier lobe's outline beside this report

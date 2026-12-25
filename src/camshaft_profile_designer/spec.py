@@ -27,6 +27,8 @@ RUNNING = {"moving_mass_kg": (True, 0, False), "spring_margin": (True, 1, True),
            "lobe_width_mm": (True, 0, False), "e_star_gpa": (False, 0, False),
            "spring_force_shut_n": (False, 0, False), "spring_rate_n_per_mm": (False, 0, True),
            "contact_stress_limit_mpa": (False, 0, False)}
+GRINDING = {"wheel_radius_mm": (False, 0, False), "table_step_deg": (False, 0, False)}
+GRINDING_TEXT = ("material", "heat_treatment", "tolerances", "viewed_from")      # copied to the job sheet as given
 
 
 @dataclass(frozen=True)
@@ -88,7 +90,7 @@ def design(spec):
     A lobe that can be drawn but breaks a limit is returned with the limit
     marked as failed in report["checks"]; look at Design.ok.
     """
-    v = _numbers("the specification", spec, TOP, ("opening", "closing", "follower", "rotation", "running"))
+    v = _numbers("the specification", spec, TOP, ("opening", "closing", "follower", "rotation", "running", "grinding"))
     lift, rb, ref = v["lift_mm"], v["base_radius_mm"], v["reference_lift_mm"]
     if ref >= lift:
         raise CamError("reference_lift_mm must be less than lift_mm")
@@ -104,6 +106,7 @@ def design(spec):
     kind = _choice("follower: type", given.get("type"), ("flat", "roller"))
     size = _numbers("follower", given, FLAT if kind == "flat" else ROLLER, ("type",))
     running = _running(spec["running"], lift) if spec.get("running") is not None else None
+    grinding = _grinding(spec["grinding"]) if spec.get("grinding") is not None else {}
 
     curve = solve(lift, ref, v["duration_deg"] * DEG, opening, closing)
     th, f = curve.theta, curve.f
@@ -127,6 +130,8 @@ def design(spec):
     if "max_pressure_angle_deg" in size:
         checks.append({"name": "pressure angle", "ok": limits["max_pressure_angle_deg"] <= size["max_pressure_angle_deg"],
                        "detail": "%.1f deg against a limit of %.1f" % (limits["max_pressure_angle_deg"], size["max_pressure_angle_deg"])})
+    if "wheel_radius_mm" in grinding:
+        checks.append(_wheel_check(contact.undercut, limits["least_hollow_radius_mm"], grinding["wheel_radius_mm"]))
 
     report = {
         "format": FORMAT,
@@ -162,6 +167,25 @@ def _running(given, lift):
     if "contact_stress_limit_mpa" in v and "spring_rate_n_per_mm" not in v:
         raise CamError("running: contact_stress_limit_mpa needs a spring: give spring_force_shut_n and spring_rate_n_per_mm")
     return v
+
+
+def _grinding(given):
+    v = _numbers("grinding", given, GRINDING, GRINDING_TEXT)
+    turn = 360 / v.get("table_step_deg", 1.0)
+    if not 36 <= turn <= 36000 or abs(turn - round(turn)) > 1e-6:
+        raise CamError("grinding: table_step_deg must be from 0.01 to 10 and divide a full turn exactly")
+    for name in GRINDING_TEXT:
+        if name in given and not (isinstance(given[name], str) and given[name].strip() and given[name].isprintable()):
+            raise CamError("grinding: %s must be one line of text" % name)
+    return v
+
+
+def _wheel_check(undercut, hollow, wheel):
+    ok = not undercut and (hollow is None or hollow > wheel)
+    return {"name": "grinding wheel fits the hollow", "ok": ok,
+            "detail": "not worked out, because the lobe would cross itself" if undercut else
+            "there is no hollow" if hollow is None else
+            "tightest hollow radius %.2f mm, wheel radius %.2f mm%s" % (hollow, wheel, "" if ok else "; the hollow must be the larger")}
 
 
 def _at_speed(v, curve, contact, roller_radius):
