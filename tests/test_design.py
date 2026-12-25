@@ -458,20 +458,20 @@ class UserLimits(unittest.TestCase):
 
     def test_sharpest_radius(self):
         sharp = design(EXAMPLE).report["limits"]["least_convex_radius_mm"]
-        self.assertTrue(self.check("sharpest radius", spec(limits={"least_convex_radius_mm": sharp - 0.01}))["ok"])
-        c = self.check("sharpest radius", spec(limits={"least_convex_radius_mm": 6}))
+        self.assertTrue(self.check("sharpest radius", spec(limits={"min_convex_radius_mm": sharp - 0.01}))["ok"])
+        c = self.check("sharpest radius", spec(limits={"min_convex_radius_mm": 6}))
         self.assertFalse(c["ok"])
         self.assertRegex(c["detail"], r"^5\.0\d mm against a limit of 6\.00, 46\.\d deg before the nose$")
-        crossed = self.check("sharpest radius", spec(base_radius_mm=8.0, duration_deg=100.0, limits={"least_convex_radius_mm": 1}))
+        crossed = self.check("sharpest radius", spec(base_radius_mm=8.0, duration_deg=100.0, limits={"min_convex_radius_mm": 1}))
         self.assertFalse(crossed["ok"])
 
     def test_seating_velocity_by_hand(self):
         """The example shuts on a ramp of 0.010 mm per degree. At 3000 cam rpm, 18000 degrees a second, that is 0.18 m/s."""
-        self.assertTrue(self.check("seating velocity", spec(limits={"seating_velocity_m_s": 0.1801}))["ok"])
-        c = self.check("seating velocity", spec(limits={"seating_velocity_m_s": 0.1799}))
+        self.assertTrue(self.check("seating velocity", spec(limits={"max_seating_velocity_m_s": 0.1801}))["ok"])
+        c = self.check("seating velocity", spec(limits={"max_seating_velocity_m_s": 0.1799}))
         self.assertFalse(c["ok"])
         self.assertIn("at 3000 cam rpm", c["detail"])
-        without = spec(limits={"seating_velocity_m_s": 0.2})
+        without = spec(limits={"max_seating_velocity_m_s": 0.2})
         del without["running"]
         with self.assertRaisesRegex(CamError, "running"):
             design(without)
@@ -480,7 +480,7 @@ class UserLimits(unittest.TestCase):
         """Opening ramp 0.012 x (10/2 + 10) = 0.18 mm; closing 0.010 x (10/2 + 15) = 0.20 mm. The lower one decides."""
         for deflection, ok in ((0.02, True), (0.04, False)):
             with self.subTest(deflection):
-                c = self.check("ramps cover clearance and deflection", spec(limits={"greatest_clearance_mm": 0.15, "deflection_mm": deflection}))
+                c = self.check("ramps cover clearance and deflection", spec(limits={"max_clearance_mm": 0.15, "deflection_mm": deflection}))
                 self.assertEqual(c["ok"], ok)
                 self.assertIn("opening ramp", c["detail"])
 
@@ -495,7 +495,7 @@ class UserLimits(unittest.TestCase):
         self.assertIn("contact stays on the follower", missing({**bare, "follower": {"type": "flat"}}))
         full = json.loads((ROOT / "examples/flexible.json").read_text(encoding="utf-8"))
         full["running"]["contact_stress_limit_mpa"] = 5000
-        full["limits"] = {"least_convex_radius_mm": 1, "seating_velocity_m_s": 1, "greatest_clearance_mm": 0.15, "deflection_mm": 0}
+        full["limits"] = {"min_convex_radius_mm": 1, "max_seating_velocity_m_s": 1, "max_clearance_mm": 0.15, "deflection_mm": 0}
         self.assertEqual(missing(full), set())
 
     def test_every_missing_limit_can_be_supplied(self):
@@ -513,8 +513,8 @@ class UserLimits(unittest.TestCase):
                     self.assertEqual(design(json.loads(path.read_text(encoding="utf-8"))).ok, name in ("flat", "roller"))
 
     def test_mistakes_are_named(self):
-        for given in ([], {"least_radius": 3}, {"least_convex_radius_mm": 0}, {"seating_velocity_m_s": 0}, {"greatest_clearance_mm": 0.2}, {"deflection_mm": 0.1},
-                      {"greatest_clearance_mm": 0.1, "deflection_mm": 0}):
+        for given in ([], {"least_radius": 3}, {"min_convex_radius_mm": 0}, {"max_seating_velocity_m_s": 0}, {"max_clearance_mm": 0.2}, {"deflection_mm": 0.1},
+                      {"max_clearance_mm": 0.1, "deflection_mm": 0}):
             with self.subTest(given), self.assertRaisesRegex(CamError, "limits"):
                 design(spec(limits=given))
 

@@ -15,7 +15,7 @@ Guide for an agent that has been asked to design or check a camshaft lobe. The f
 
    | Code | Meaning | What to do |
    |---|---|---|
-   | 0 | The lobe passes its checks | Read `limits` and `running` |
+   | 0 | The lobe passes the checks that were made | Read `limits`, `running` and `not_checked` |
    | 1 | The lobe breaks a limit | Read `checks`; each failed one has `ok: false` and a `detail` |
    | 2 | No result | Standard error names the field or file that is wrong |
 
@@ -34,12 +34,14 @@ Lengths are millimetres. Angles are degrees of **cam** rotation and speeds are *
 | `peaks_per_deg` | Greatest size of lift and each of its six derivatives, per cam degree |
 | `limits` | `contact_travel_mm`, `max_pressure_angle_deg`, `least_convex_radius_mm`, `least_hollow_radius_mm`. A radius is `null` if the lobe crosses itself or has no such place |
 | `checks` | `name`, `ok` and `detail` for each check |
+| `not_checked` | Each check that had no figure to work with: its `name`, and the fields it `needs`. Empty when nothing was left out |
 | `running` | One entry for each speed: accelerations, least spring force at the nose, seating velocity and slow-running contact stress. Present only if the specification has `running`. With a spring given, also `least_spring_margin` over the whole lift curve, with its cam angle from the nose (negative on the opening side) and lift, and `peak_stress_mpa`, which is `null` if the follower leaves the cam at that speed |
 | `contact_stress` | Present only with a spring: greatest stress when running slowly, `slow_peak_mpa`, with its cam angle and lift, and the angles between which the follower is loaded |
 | `flexible_valve_gear` | One entry for each stiffness and damping: natural frequency, contact force at each speed, the opening build-up in vibration periods, and `contact_lost_from_cam_rpm`, which is `null` if contact held up to `searched_to_cam_rpm`. Present only if `running` has `valve_gear` |
 
 ## What to tell the person
 
+- What was not checked. Pass on the `not_checked` list in full. Do not fill in a limit from memory to shorten it; ask the person for the figure, and say whose it is.
 - Which figures they gave you and which you assumed. The example's figures are for illustration and suit no particular engine.
 - That passing means only that the follower can follow the lobe, within the limits given. It does not mean that the cam suits the engine, clears the piston, or will last. Check valve-to-piston clearance separately.
 - Whether you gave a spring. Without one, the report has only the least force needed at the nose, and a spring that meets it can still lose the follower elsewhere. Do not invent a spring's figures; ask for them.

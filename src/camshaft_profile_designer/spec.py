@@ -29,8 +29,8 @@ RUNNING = {"moving_mass_kg": (True, 0, False), "spring_margin": (True, 1, True),
            "contact_stress_limit_mpa": (False, 0, False)}
 GRINDING = {"wheel_radius_mm": (False, 0, False), "table_step_deg": (False, 0, False)}
 GRINDING_TEXT = ("material", "heat_treatment", "tolerances", "viewed_from")      # copied to the job sheet as given
-LIMITS = {"least_convex_radius_mm": (False, 0, False), "seating_velocity_m_s": (False, 0, False),
-          "greatest_clearance_mm": (False, 0, True), "deflection_mm": (False, 0, True)}
+LIMITS = {"min_convex_radius_mm": (False, 0, False), "max_seating_velocity_m_s": (False, 0, False),
+          "max_clearance_mm": (False, 0, True), "deflection_mm": (False, 0, True)}
 SEARCH = 1.5               # contact is searched for up to this many times the highest speed given
 SEARCH_STEPS = 60
 
@@ -138,10 +138,10 @@ def design(spec):
                        "detail": "%.1f deg against a limit of %.1f" % (limits["max_pressure_angle_deg"], size["max_pressure_angle_deg"])})
     if "wheel_radius_mm" in grinding:
         checks.append(_wheel_check(contact.undercut, limits["least_hollow_radius_mm"], grinding["wheel_radius_mm"]))
-    if "least_convex_radius_mm" in wanted:
-        checks.append(_radius_check(contact, th, wanted["least_convex_radius_mm"]))
+    if "min_convex_radius_mm" in wanted:
+        checks.append(_radius_check(contact, th, wanted["min_convex_radius_mm"]))
     if "deflection_mm" in wanted:
-        checks.append(_ramp_check(opening, closing, wanted["greatest_clearance_mm"], wanted["deflection_mm"]))
+        checks.append(_ramp_check(opening, closing, wanted["max_clearance_mm"], wanted["deflection_mm"]))
 
     report = {
         "format": FORMAT,
@@ -156,8 +156,8 @@ def design(spec):
     if running:
         roller_radius = size["radius_mm"] if kind == "roller" else None
         report["running"] = _at_speed(running, curve, contact, roller_radius)
-        if "seating_velocity_m_s" in wanted:
-            checks.append(_seating_check(report["running"], wanted["seating_velocity_m_s"]))
+        if "max_seating_velocity_m_s" in wanted:
+            checks.append(_seating_check(report["running"], wanted["max_seating_velocity_m_s"]))
         if "spring_rate_n_per_mm" in running:
             report["contact_stress"] = _with_spring(running, curve, contact, roller_radius, report["running"])
             checks.append(_spring_check(report["running"], running["spring_margin"]))
@@ -177,9 +177,9 @@ def _not_checked(done, kind, hollow):
     every = [("contact stays on the follower", "follower: radius_mm", kind == "flat"),
              ("pressure angle", "follower: max_pressure_angle_deg", kind == "roller"),
              ("grinding wheel fits the hollow", "grinding: wheel_radius_mm", hollow),
-             ("sharpest radius", "limits: least_convex_radius_mm", True),
-             ("ramps cover clearance and deflection", "limits: greatest_clearance_mm and deflection_mm", True),
-             ("seating velocity", "limits: seating_velocity_m_s, with running", True),
+             ("sharpest radius", "limits: min_convex_radius_mm", True),
+             ("ramps cover clearance and deflection", "limits: max_clearance_mm and deflection_mm", True),
+             ("seating velocity", "limits: max_seating_velocity_m_s, with running", True),
              ("spring holds the follower", spring, True),
              ("contact stress", "running: contact_stress_limit_mpa, with a spring", True),
              ("contact with flexible valve gear", "running: valve_gear, with a spring", True)]
@@ -230,12 +230,12 @@ def _grinding(given):
 
 def _limits(given, running):
     v = _numbers("limits", given, LIMITS)
-    if ("greatest_clearance_mm" in v) != ("deflection_mm" in v):
-        raise CamError("limits: the ramps' check needs both greatest_clearance_mm and deflection_mm")
-    if "seating_velocity_m_s" in v and not running:
-        raise CamError("limits: seating_velocity_m_s needs running, for the speeds and the clearance")
-    if running and v.get("greatest_clearance_mm", math.inf) < running["clearance_mm"]:
-        raise CamError("limits: greatest_clearance_mm is less than running: clearance_mm")
+    if ("max_clearance_mm" in v) != ("deflection_mm" in v):
+        raise CamError("limits: the ramps' check needs both max_clearance_mm and deflection_mm")
+    if "max_seating_velocity_m_s" in v and not running:
+        raise CamError("limits: max_seating_velocity_m_s needs running, for the speeds and the clearance")
+    if running and v.get("max_clearance_mm", math.inf) < running["clearance_mm"]:
+        raise CamError("limits: max_clearance_mm is less than running: clearance_mm")
     return v
 
 
