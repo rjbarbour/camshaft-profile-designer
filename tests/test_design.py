@@ -63,14 +63,44 @@ class LiftCurves(unittest.TestCase):
                 th, f = d.curve.theta, d.curve.f
                 self.assertAlmostEqual(f[0].max(), 9.0, places=6)
                 self.assertAlmostEqual(th[np.argmax(f[0])], 0, places=6)
-                self.assertAlmostEqual(lift.duration_at(th, f[0], 1.0) / DEG, 120, delta=0.05)
+                self.assertAlmostEqual(lift.duration_at(th, f[0], 1.0) / DEG, 120, delta=1e-3)
                 self.assertAlmostEqual(f[0][-1], 0, places=9)
                 self.assertTrue((f[0] >= -1e-9).all())
 
     def test_short_and_long_durations(self):
         for want in (100, 160):
             with self.subTest(want):
-                self.assertAlmostEqual(design(spec(duration_deg=want)).report["shape"]["duration_deg"], want, delta=0.05)
+                self.assertAlmostEqual(design(spec(duration_deg=want)).report["shape"]["duration_deg"], want, delta=1e-3)
+
+    def test_duration_is_measured_between_the_samples(self):
+        th = np.linspace(-4, 4, 9)                                # a parabola, with only nine samples
+        curve = 10 - th ** 2 / 2
+        self.assertEqual(lift.duration_at(th, curve, 5.5), 6)     # crosses on a sample, at 3 each side
+        self.assertAlmostEqual(lift.duration_at(th, curve, 7.0), 4.8)        # 8 at 2 and 5.5 at 3, so 7 is 0.4 of the way
+        self.assertIs(type(lift.duration_at(th, curve, 7.0)), float)
+        self.assertEqual(lift.duration_at(th, curve, 10.0), 0)    # touches it at the top
+        self.assertEqual(lift.duration_at(th, curve, 11.0), 0)    # never reaches it
+        self.assertEqual(lift.duration_at(th, curve, 1.0), 8)     # above it from end to end
+        self.assertAlmostEqual(lift.duration_at(th[4:], curve[4:], 7.0), 2.4)              # starts above it
+        self.assertAlmostEqual(lift.duration_at(th[:5], curve[:5], 7.0), 2.4)              # ends above it
+
+    def test_duration_is_the_one_asked_for(self):
+        """Counted on samples about 0.0002 deg apart, far closer than those the lobe was solved with."""
+        def side(blend, hold, velocity, *shares):
+            return lift.Side(blend * DEG, hold * DEG, velocity / DEG, *shares)
+        rng = np.random.default_rng(1)
+        lobes = [(120, 9.0, side(10, 10, 0.012, 0.15, 0.05, 0.2), side(10, 15, 0.010, 0.18, 0.05, 0.22))]       # the example
+        for _ in range(4):
+            one, two = (side(rng.uniform(6, 14), rng.uniform(5, 15), rng.uniform(0.008, 0.013), rng.uniform(0.13, 0.19), 0.05, rng.uniform(0.18, 0.25)) for _ in "ab")
+            lobes.append((rng.uniform(100, 150), rng.uniform(6, 11), one, two))
+        for want, height, *sides in lobes:
+            with self.subTest(want):
+                curve = lift.solve(height, 1.0, want * DEG, *sides)
+                got = 0
+                for one, main in zip(sides, (curve.opening_main, curve.closing_main)):
+                    x, f, *_ = lift.build_side(one, height, main, 400001)
+                    got += x[-1] - x[f[0] >= 1.0][0]
+                self.assertAlmostEqual(got / DEG, want, delta=1e-3)
 
     def test_each_row_is_the_slope_of_the_one_before(self):
         for name, d in self.made.items():

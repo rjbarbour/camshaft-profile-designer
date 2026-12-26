@@ -113,9 +113,21 @@ def _join(opening, closing):
 
 
 def duration_at(theta, lift, level):
-    """Angle between the first and last samples at or above a lift, in radians."""
-    above = theta[lift >= level]
-    return float(above[-1] - above[0]) if above.size else 0.0
+    """Angle between the first and last crossings of a lift, in radians, on straight lines between the samples.
+
+    A curve that is already at or above the level at either end is counted
+    from that end. One that never reaches it gives 0.
+    """
+    above = np.flatnonzero(lift >= level)
+    if not above.size:
+        return 0.0
+    first, last = above[0], above[-1]
+    start, end = theta[first], theta[last]
+    if first > 0:
+        start = np.interp(level, lift[first - 1:first + 1], theta[first - 1:first + 1])
+    if last < len(theta) - 1:
+        end = np.interp(level, lift[last:last + 2][::-1], theta[last:last + 2][::-1])
+    return float(end - start)
 
 
 def _bisect(too_small, lo, hi, turns=40):
@@ -190,8 +202,8 @@ def solve(lift, reference_lift, duration, opening, closing=None):
     pair, other = sides(main, FINE)
     theta, f = _join(*pair)
     got = duration_at(theta, f[0], reference_lift)
-    if abs(got - duration) > math.radians(0.05):
-        raise CamError("the duration at the reference lift came out at %.2f deg, not %.2f" % (math.degrees(got), math.degrees(duration)))
+    if abs(got - duration) > math.radians(0.001):
+        raise CamError("the duration at the reference lift came out at %.4f deg, not %.4f" % (math.degrees(got), math.degrees(duration)))
     for name, (_, half, peak, nose) in zip(("opening", "closing"), pair):
         if peak <= 0 or nose <= 0 or half[1].min() < -1e-9 * half[1].max():
             raise CamError("the %s side does not rise steadily to the nose; the ramp is too high or too fast for this lift and duration" % name)
