@@ -54,6 +54,22 @@ FAIL  spring holds the follower: least margin 1.29 against 1.30, at 3500 cam rpm
 
 It would pass at the nose, where the margin is 1.77. It fails before the nose, because there the deceleration is already at its full value and the spring is less compressed. If you have not chosen a spring, leave its two fields out: the summary gives the least force needed at the nose for each speed, but a spring that meets it can still fail elsewhere. Neither figure covers spring surge or valve bounce.
 
+### Will the valve float if the valve gear flexes?
+
+```sh
+camshaft-profile-designer design examples/flexible.json
+```
+
+The spring check takes the valve gear as rigid. Real valve gear is a stiff spring, and a short opening acceleration sets it ringing. Add `valve_gear` under `running`, with a list of stiffnesses and a list of damping values. For every pair the tool drives the moving mass through a spring and damper and gives the least contact force at each speed, and the speed at which contact is first lost:
+
+```text
+With 10000 N/mm valve gear, damping 0.05: contact first lost near 2625 cam rpm
+With 20000 N/mm valve gear, damping 0.05: contact first lost near 3450 cam rpm
+With 50000 N/mm valve gear, damping 0.05: contact first lost near 4125 cam rpm
+```
+
+This example has a spring margin of 2.55 when the valve gear is rigid, against 1.30 asked for, and still fails at 3,000 cam rpm with the softest gear. **It is a screen, not a prediction.** The answer depends on two figures that are seldom known, so give a range and treat it as settled only if the whole range agrees. With `--out`, `valve_motion.csv` holds the valve's lift and contact force for each case, for example to check piston clearance.
+
 ### How do I export a cam lobe to DXF?
 
 ```sh
@@ -129,7 +145,7 @@ Lengths are millimetres and angles are radians. Anything else in the modules may
 
 ## Specification
 
-Lengths are millimetres and angles are degrees of cam rotation, which on a four-stroke is half the crank's. [`examples/`](examples/) has one for a flat follower, one for a roller, and two that fail. Every figure in them is assumed, for illustration. Names that begin with `_` are ignored, so they can hold notes.
+Lengths are millimetres and angles are degrees of cam rotation, which on a four-stroke is half the crank's. [`examples/`](examples/) has one for a flat follower, one for a roller, and three that fail. Every figure in them is assumed, for illustration. Names that begin with `_` are ignored, so they can hold notes.
 
 | Field | Meaning |
 |---|---|
@@ -140,7 +156,7 @@ Lengths are millimetres and angles are degrees of cam rotation, which on a four-
 | `closing` | Shape of the closing side. Leave it out for a symmetrical lobe |
 | `follower` | `{"type": "flat", "radius_mm": …}` or `{"type": "roller", "radius_mm": …, "max_pressure_angle_deg": …}`. A flat follower's radius and a roller's angle limit are optional; without them that check is not made |
 | `rotation` | `clockwise` or `anticlockwise`: the way the cam turns, seen in the outline's x, y view. Clockwise if left out. It matters only when the sides differ |
-| `running` | Optional: `cam_rpm` (a list), `moving_mass_kg`, `spring_margin`, `clearance_mm`, `lobe_width_mm`, and `e_star_gpa` for the pair of materials (steel on steel if left out). For a check of the spring, also give both `spring_force_shut_n`, its force with the valve shut, and `spring_rate_n_per_mm`. With a spring, `contact_stress_limit_mpa` is an optional limit of your own |
+| `running` | Optional: `cam_rpm` (a list), `moving_mass_kg`, `spring_margin`, `clearance_mm`, `lobe_width_mm`, and `e_star_gpa` for the pair of materials (steel on steel if left out). For a check of the spring, also give both `spring_force_shut_n`, its force with the valve shut, and `spring_rate_n_per_mm`. With a spring, `contact_stress_limit_mpa` is an optional limit of your own, and `valve_gear` checks contact with flexible valve gear: `{"stiffness_n_per_mm": […], "damping": […]}`, where stiffness is measured at the valve and damping is a share of critical |
 | `grinding` | Optional, and everything in it is too: `wheel_radius_mm`; `table_step_deg` for `lift-table.csv`, from 0.01 to 10 and dividing a full turn exactly; and one line of text each for `material`, `heat_treatment`, `tolerances` and `viewed_from`, the end of the shaft from which `rotation` is seen |
 
 Each side has:
@@ -174,6 +190,7 @@ The force between lobe and follower is the spring's plus the moving mass times i
 - Contact stress is that of a line contact between smooth, dry parts. It is given only where the valve is open and the follower loaded, from `loaded_from_deg` to `loaded_to_deg`, and at a speed only if the follower stays on the cam throughout. It takes no account of friction, oil film, wear or loading at the edges, and a lower figure alone does not mean a longer life.
 - `nose_stress_when_slow_mpa` is for the nose only and for slow running: under your spring if you give one, and otherwise under the least spring force that would hold the follower there at that speed. `contact_stress` covers the whole lobe.
 - The spring check is not a spring design. It takes the valve gear as rigid, the spring as moving in a straight line with the valve, and all the moving mass as moving with the follower.
+- The flexible valve gear check has one moving mass on one spring and damper. It leaves out spring surge, which can move the answer either way, bending of the camshaft, and the motion after contact is lost. It judges contact above the reference lift. Below that, on the clearance ramps, the valve gear rings as the valve leaves its rigid seat, which the model exaggerates. The report gives that force separately, as `least_contact_force_near_seat_n`, and does not judge it.
 
 ## Compared with published cams
 

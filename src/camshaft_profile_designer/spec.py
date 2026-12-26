@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import follower as fol, loads
+from . import dynamics, follower as fol, loads
 from .errors import CamError
 from .lift import NAMES, LiftCurve, Side, duration_at, solve
 
@@ -29,6 +29,8 @@ RUNNING = {"moving_mass_kg": (True, 0, False), "spring_margin": (True, 1, True),
            "contact_stress_limit_mpa": (False, 0, False)}
 GRINDING = {"wheel_radius_mm": (False, 0, False), "table_step_deg": (False, 0, False)}
 GRINDING_TEXT = ("material", "heat_treatment", "tolerances", "viewed_from")      # copied to the job sheet as given
+SEARCH = 1.5               # contact is searched for up to this many times the highest speed given
+SEARCH_STEPS = 60
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,7 @@ class Design:
     contact: fol.Contact
     outline: np.ndarray    # closed loop, turned to suit the cam's rotation
     report: dict
+    motions: tuple = ()    # with flexible valve gear: (stiffness N/mm, damping, cam rpm, dynamics.Motion) for each case and speed
 
     @property
     def ok(self):
@@ -151,11 +154,15 @@ def design(spec):
             checks.append(_spring_check(report["running"], running["spring_margin"]))
         if "contact_stress_limit_mpa" in running:
             checks.append(_stress_check(report["contact_stress"], report["running"], running["contact_stress_limit_mpa"]))
-    return Design(curve, contact, outline, report)
+    motions = ()
+    if running and "valve_gear" in running:
+        report["flexible_valve_gear"], motions = _flexible(running, curve, opening, ref)
+        checks.append(_contact_check(report["flexible_valve_gear"], ref))
+    return Design(curve, contact, outline, report, motions)
 
 
 def _running(given, lift):
-    v = _numbers("running", given, RUNNING, ("cam_rpm",))
+    v = _numbers("running", given, RUNNING, ("cam_rpm", "valve_gear"))
     speeds = given.get("cam_rpm")
     if not isinstance(speeds, list) or not speeds:
         raise CamError("running: cam_rpm must be a list of camshaft speeds")
@@ -166,7 +173,23 @@ def _running(given, lift):
         raise CamError("running: a spring needs both spring_force_shut_n and spring_rate_n_per_mm")
     if "contact_stress_limit_mpa" in v and "spring_rate_n_per_mm" not in v:
         raise CamError("running: contact_stress_limit_mpa needs a spring: give spring_force_shut_n and spring_rate_n_per_mm")
+    if given.get("valve_gear") is not None:
+        if "spring_rate_n_per_mm" not in v:
+            raise CamError("running: valve_gear needs a spring: give spring_force_shut_n and spring_rate_n_per_mm")
+        v["valve_gear"] = _valve_gear(given["valve_gear"])
     return v
+
+
+def _valve_gear(given):
+    _numbers("running: valve_gear", given, {}, ("stiffness_n_per_mm", "damping"))
+    out = {}
+    for name in ("stiffness_n_per_mm", "damping"):
+        if not isinstance(given.get(name), list) or not given[name]:
+            raise CamError("running: valve_gear: %s must be a list, to cover the range it might have" % name)
+        out[name] = [_number("running: valve_gear: " + name, x, 0, name == "damping") for x in given[name]]
+    if max(out["damping"]) >= 1:
+        raise CamError("running: valve_gear: damping must be less than 1, as a share of critical")
+    return out
 
 
 def _grinding(given):
@@ -258,3 +281,37 @@ def _stress_check(slow, rows, limit):
 
 def from_nose(angle_deg):
     return "%.1f deg %s the nose" % (abs(angle_deg), "before" if angle_deg < 0 else "after")
+
+
+def _flexible(v, curve, opening, above):
+    """One row for each stiffness and damping, and the motion at each speed."""
+    rows, motions = [], []
+    top = SEARCH * max(v["cam_rpm"])
+    for stiffness in v["valve_gear"]["stiffness_n_per_mm"]:
+        frequency = dynamics.natural_frequency(v["moving_mass_kg"], stiffness, v["spring_rate_n_per_mm"])
+        for damping in v["valve_gear"]["damping"]:
+            gear = v["moving_mass_kg"], stiffness, damping, v["spring_force_shut_n"], v["spring_rate_n_per_mm"], v["clearance_mm"]
+            speeds = []
+            for rpm in v["cam_rpm"]:
+                w = loads.cam_speed(rpm)
+                m = dynamics.valve_motion(curve.theta, curve.f, w, *gear)
+                motions.append((stiffness, damping, rpm, m))
+                main, below = dynamics.least_force(m, curve.theta, curve.f, above)
+                if main is None:
+                    raise CamError("running: valve_gear: with %g N/mm the valve never opens beyond the reference lift" % stiffness)
+                least, angle = main
+                speeds.append({"cam_rpm": rpm, "least_contact_force_n": least, "least_contact_force_angle_deg": angle / DEG,
+                               "greatest_contact_force_n": float(m.force.max()),
+                               "least_contact_force_near_seat_n": below[0] if below else None,
+                               "opening_build_up_periods": opening.rise_share * curve.opening_main / w * frequency})
+            rows.append({"stiffness_n_per_mm": stiffness, "damping": damping, "natural_frequency_hz": frequency, "speeds": speeds,
+                         "contact_lost_from_cam_rpm": dynamics.contact_loss_rpm(curve.theta, curve.f, top, top / SEARCH_STEPS, above, *gear),
+                         "searched_to_cam_rpm": top})
+    return rows, tuple(motions)
+
+
+def _contact_check(rows, above):
+    row, s = min(((r, s) for r in rows for s in r["speeds"]), key=lambda pair: pair[1]["least_contact_force_n"])
+    return {"name": "contact with flexible valve gear", "ok": s["least_contact_force_n"] > 0,
+            "detail": "least force %.0f N above %g mm lift, at %g cam rpm, %s, with %g N/mm and damping %g. A screen: only as good as those two figures"
+            % (s["least_contact_force_n"], above, s["cam_rpm"], from_nose(s["least_contact_force_angle_deg"]), row["stiffness_n_per_mm"], row["damping"])}

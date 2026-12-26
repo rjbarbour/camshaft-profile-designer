@@ -23,6 +23,16 @@ def lift_table(theta, f, step_deg=1.0):
     return "\n".join(["cam_angle_deg,lift_mm"] + ["%.9g,%.6f" % (a, abs(s)) for a, s in zip(grid, lift)]) + "\n"
 
 
+def motion_csv(motions, step_deg=0.5):
+    """Valve lift and contact force with flexible valve gear, while the valve is off its seat, for every case and speed."""
+    deg = math.pi / 180
+    out = ["stiffness_n_per_mm,damping,cam_rpm,cam_angle_deg,valve_lift_mm,contact_force_n"]
+    for stiffness, damping, rpm, m in motions:
+        for a in np.arange(math.ceil(m.theta[0] / deg / step_deg), math.floor(m.theta[-1] / deg / step_deg) + 1) * step_deg:
+            out.append("%g,%g,%g,%g,%.6f,%.2f" % (stiffness, damping, rpm, a, np.interp(a * deg, m.theta, m.lift), np.interp(a * deg, m.theta, m.force)))
+    return "\n".join(out) + "\n"
+
+
 def outline_csv(points):
     return "\n".join(["x_mm,y_mm"] + ["%.6f,%.6f" % tuple(p) for p in points]) + "\n"
 

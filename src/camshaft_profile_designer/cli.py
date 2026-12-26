@@ -41,6 +41,10 @@ def summary(report):
     for r in report.get("running", []):
         out.append("At %g cam rpm: spring at least %.0f N at the nose, valve seats at %.2f m/s" % (r["cam_rpm"], r["spring_force_at_nose_n"], r["seating_velocity_m_s"])
                    + (", contact stress up to %.0f MPa" % r["peak_stress_mpa"] if r.get("peak_stress_mpa") is not None else ""))
+    for r in report.get("flexible_valve_gear", []):
+        lost = r["contact_lost_from_cam_rpm"]
+        out.append("With %g N/mm valve gear, damping %g: %s" % (r["stiffness_n_per_mm"], r["damping"], "contact kept to %.0f cam rpm" % r["searched_to_cam_rpm"]
+                                                                if lost is None else "contact first lost near %.0f cam rpm" % lost))
     out += ["%s  %s: %s" % ("pass" if c["ok"] else "FAIL", c["name"], c["detail"]) for c in report["checks"]]
     return "\n".join(out)
 
@@ -78,6 +82,10 @@ def main(argv=None):
             folder = Path(args.out)
             folder.mkdir(parents=True, exist_ok=True)
             files = {"report.json": report + "\n", "lift.csv": export.lift_csv(result.curve.theta, result.curve.f)}
+            if result.motions:
+                files["valve_motion.csv"] = export.motion_csv(result.motions)
+            else:
+                (folder / "valve_motion.csv").unlink(missing_ok=True)
             outlines = {"outline.csv": export.outline_csv(result.outline), "outline.dxf": export.outline_dxf(result.outline),
                         "lift-table.csv": export.lift_table(result.curve.theta, result.curve.f, (given.get("grinding") or {}).get("table_step_deg", 1.0)),
                         "job-sheet.txt": export.job_sheet(given, result.report)}
