@@ -35,13 +35,15 @@ Lengths are millimetres. Angles are degrees of **cam** rotation and speeds are *
 | `peaks_per_deg` | Greatest size of lift and each of its six derivatives, per cam degree |
 | `limits` | `contact_travel_mm`, `max_pressure_angle_deg`, `least_convex_radius_mm`, `least_hollow_radius_mm`. A radius is `null` if the lobe crosses itself or has no such place |
 | `checks` | `name`, `ok` and `detail` for each check |
-| `running` | One entry for each speed: accelerations, least spring force at the nose, seating velocity and slow-running contact stress. Present only if the specification has `running`. With a spring given, also `least_spring_margin` over the whole lift curve, with its cam angle from the nose (negative on the opening side) and lift |
+| `running` | One entry for each speed: accelerations, least spring force at the nose, seating velocity and slow-running contact stress. Present only if the specification has `running`. With a spring given, also `least_spring_margin` over the whole lift curve, with its cam angle from the nose (negative on the opening side) and lift, and `peak_stress_mpa`, which is `null` if the follower leaves the cam at that speed |
+| `contact_stress` | Present only with a spring: greatest stress when running slowly, `slow_peak_mpa`, with its cam angle and lift, and the angles between which the follower is loaded |
 
 ## What to tell the person
 
 - Which figures they gave you and which you assumed. The example's figures are for illustration and suit no particular engine.
 - That passing means only that the follower can follow the lobe, within the limits given. It does not mean that the cam suits the engine, clears the piston, or will last. Check valve-to-piston clearance separately.
 - Whether you gave a spring. Without one, the report has only the least force needed at the nose, and a spring that meets it can still lose the follower elsewhere. Do not invent a spring's figures; ask for them.
+- That the tool has no contact stress limit of its own. Do not supply one from memory; ask for one, and set `contact_stress_limit_mpa`.
 - That the spring check takes the valve gear as rigid. It does not cover surge or bounce.
 - That a cam grinder should check any lobe before it is cut.
 

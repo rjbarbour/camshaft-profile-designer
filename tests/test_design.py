@@ -307,6 +307,93 @@ class Springs(unittest.TestCase):
                 design(spec(running={**EXAMPLE["running"], name: 100.0}))
 
 
+class LobeStress(unittest.TestCase):
+    SPRING = {"spring_force_shut_n": 200.0, "spring_rate_n_per_mm": 20.0}
+
+    def sprung(self, follower_spec=None, **running):
+        return design(spec(follower=follower_spec or EXAMPLE["follower"], running={**EXAMPLE["running"], **self.SPRING, **running}))
+
+    def test_flat_follower_by_hand(self):
+        """A round cam, 20 mm in radius and 4 mm off centre, 60 deg from its nose: lift 4 + 4 cos 60 = 6 mm, acceleration -2 mm per radian squared.
+
+        The spring gives 100 + 10 x 6 = 160 N. At 300 radians a second, 0.1 kg takes 0.1 x 0.002 x 90000 = 18 N of it.
+        On 10 mm of width, slow pressure = sqrt(16000 N/m x 115e9 / (pi x 0.020 m)) = 171.1 MPa.
+        """
+        slow = loads.contact_force(np.array([6.0]), np.array([-2.0]), 0.0, 0.1, 100.0, 10.0)
+        fast = loads.contact_force(np.array([6.0]), np.array([-2.0]), 300.0, 0.1, 100.0, 10.0)
+        self.assertAlmostEqual(slow[0], 160)
+        self.assertAlmostEqual(fast[0], 142)
+        self.assertAlmostEqual(loads.contact_stress(slow, np.array([1 / 20]), 10.0)[0], 171.1, delta=0.05)
+
+    def test_roller_on_a_hollow_flank_by_hand(self):
+        """Roller of 10 mm, its centre 40 mm from the cam's, velocity 30 and acceleration 110, per radian.
+
+        The centre's path has curvature (40^2 + 2 x 30^2 - 40 x 110) / 50^3 = -1/125, so the lobe is hollow at 125 + 10 = 135 mm.
+        Combined with the roller: 1 / (1/10 - 1/135) = 10.8 mm. The pressure angle's cosine is 40/50, so 160 N along
+        the line of travel is 200 N at the contact. On 10 mm of width that is sqrt(20000 x 115e9 / (pi x 0.0108)) = 260.4 MPa.
+        """
+        c = follower.roller(np.zeros(1), np.array([[6.0], [30.0], [110.0]]), 24.0, 10.0)
+        self.assertAlmostEqual(c.curvature[0], -1 / 135)
+        slow = loads.contact_force(np.array([6.0]), np.array([110.0]), 0.0, 0.1, 100.0, 10.0, angle=c.angle)
+        self.assertAlmostEqual(slow[0], 200)
+        self.assertAlmostEqual(loads.contact_stress(slow, c.curvature, 10.0, roller_radius=10.0)[0], 260.4, delta=0.05)
+
+    def test_report_against_the_outline_alone(self):
+        """The greatest slow stress worked again from the outline's points and the lift."""
+        for f, r in ((EXAMPLE["follower"], None), (ROLLER, 9.0)):
+            with self.subTest(f["type"]):
+                d = design(spec(follower=f, closing=None, running={**EXAMPLE["running"], **self.SPRING}))    # evenly spaced samples
+                part = slice(50, -50, 10)
+                points, lifts, angles = d.contact.outline[part], d.curve.f[0][part], d.curve.theta[part]
+                bend = curvature_of(points) + (1 / r if r else 0)
+                force = 200 + 20 * (lifts - 0.15)
+                if r:                                             # the contact normal, from the outline's own direction
+                    along = np.gradient(points, axis=0)
+                    along /= np.linalg.norm(along, axis=1)[:, None]
+                    force = force / (along[:, 1] * np.cos(angles) - along[:, 0] * np.sin(angles))
+                want = np.sqrt(np.where(lifts > 0.15, force * bend, 0)[3:-3] / 0.014 * 115e9 / (math.pi * 0.001)) / 1e6
+                got = d.report["contact_stress"]
+                self.assertAlmostEqual(got["slow_peak_mpa"] / want.max(), 1, delta=2e-3)
+                self.assertAlmostEqual(abs(got["slow_peak_angle_deg"]), abs(angles[3:-3][np.argmax(want)] / DEG), delta=0.5)
+
+    def test_sharpest_place_can_be_worse_than_the_nose(self):
+        d = self.sprung()
+        got = d.report["contact_stress"]
+        top = int(np.argmax(d.curve.f[0]))
+        nose = loads.hertz_line(200 + 20 * 8.85, 1 / d.contact.curvature[top], 14.0)
+        self.assertGreater(got["slow_peak_mpa"], 1.1 * nose)
+        self.assertAlmostEqual(got["slow_peak_angle_deg"], -46, delta=1)
+        loaded = np.interp(np.array([got["loaded_from_deg"], got["loaded_to_deg"]]) * DEG, d.curve.theta, d.curve.f[0])
+        self.assertTrue(np.allclose(loaded, 0.15, atol=1e-3))     # where the clearance is taken up
+        # the nose's own figure is under the same spring, so the two can be compared
+        for r in d.report["running"]:
+            self.assertAlmostEqual(r["nose_stress_when_slow_mpa"], nose, places=6)
+
+    def test_inertia_relieves_the_sharp_place(self):
+        slow, fast = self.sprung().report["running"]
+        self.assertLess(fast["peak_stress_mpa"], slow["peak_stress_mpa"])
+        self.assertLess(slow["peak_stress_mpa"], self.sprung().report["contact_stress"]["slow_peak_mpa"])
+
+    def test_no_figure_where_contact_is_lost_or_there_is_no_lobe(self):
+        lost = self.sprung(cam_rpm=[1000, 5000]).report["running"]
+        self.assertLess(lost[1]["least_spring_margin"], 1)
+        self.assertIsNotNone(lost[0]["peak_stress_mpa"])
+        self.assertIsNone(lost[1]["peak_stress_mpa"])
+        d = design(spec(base_radius_mm=8.0, duration_deg=100.0, running={**EXAMPLE["running"], **self.SPRING, "contact_stress_limit_mpa": 5000}))
+        self.assertIsNone(d.report["contact_stress"]["slow_peak_mpa"])
+        self.assertFalse(d.report["checks"][-1]["ok"])
+        json.dumps(d.report, allow_nan=False)
+
+    def test_limit_is_the_users_own(self):
+        peak = self.sprung().report["contact_stress"]["slow_peak_mpa"]
+        self.assertTrue(self.sprung(contact_stress_limit_mpa=peak + 1).ok)
+        d = self.sprung(contact_stress_limit_mpa=peak - 1)
+        self.assertEqual((d.ok, d.report["checks"][-1]["name"]), (False, "contact stress"))
+        self.assertNotIn("contact stress", [c["name"] for c in self.sprung().report["checks"]])
+        with self.assertRaisesRegex(CamError, "spring"):
+            design(spec(running={**EXAMPLE["running"], "contact_stress_limit_mpa": 500}))
+
+
 class Specifications(unittest.TestCase):
     def test_mistakes_are_named(self):
         bad = {"lift_mm": [-1, True, "9", float("nan"), None], "duration_deg": [10, 500], "reference_lift_mm": [9.0, 0.1],

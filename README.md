@@ -38,7 +38,7 @@ FAIL  lobe exists: the lobe would cross itself: lengthen the duration, lower the
 FAIL  contact stays on the follower: travels 16.37 mm from the centre of a 16.00 mm radius face
 ```
 
-A lobe can pass and still be sharp. Read `Sharpest convex radius` in the summary, and `nose_stress_when_slow_mpa` in `report.json`. The tool sets no limit on either, because the limit depends on your materials and oil. It checks a lobe that it designs from your figures; it cannot yet read a cam you have measured.
+A lobe can pass and still be sharp. Read `Sharpest convex radius` in the summary. If you give your valve spring, as below, the summary also has the greatest contact stress and where it falls. On `examples/weak-spring.json` that is 377 MPa at 46° before the nose, where the lobe is sharpest. The tool has no limit of its own for either, because the limit depends on your materials and oil; set `contact_stress_limit_mpa` if you have one. It checks a lobe that it designs from your figures; it cannot yet read a cam you have measured.
 
 ### Will my valve springs control this cam?
 
@@ -130,7 +130,7 @@ Lengths are millimetres and angles are degrees of cam rotation, which on a four-
 | `closing` | Shape of the closing side. Leave it out for a symmetrical lobe |
 | `follower` | `{"type": "flat", "radius_mm": …}` or `{"type": "roller", "radius_mm": …, "max_pressure_angle_deg": …}`. A flat follower's radius and a roller's angle limit are optional; without them that check is not made |
 | `rotation` | `clockwise` or `anticlockwise`: the way the cam turns, seen in the outline's x, y view. Clockwise if left out. It matters only when the sides differ |
-| `running` | Optional: `cam_rpm` (a list), `moving_mass_kg`, `spring_margin`, `clearance_mm`, `lobe_width_mm`, and `e_star_gpa` for the pair of materials (steel on steel if left out). For a check of the spring, also give both `spring_force_shut_n`, its force with the valve shut, and `spring_rate_n_per_mm` |
+| `running` | Optional: `cam_rpm` (a list), `moving_mass_kg`, `spring_margin`, `clearance_mm`, `lobe_width_mm`, and `e_star_gpa` for the pair of materials (steel on steel if left out). For a check of the spring, also give both `spring_force_shut_n`, its force with the valve shut, and `spring_rate_n_per_mm`. With a spring, `contact_stress_limit_mpa` is an optional limit of your own |
 
 Each side has:
 
@@ -154,11 +154,14 @@ When the two sides differ, the tool chooses how the duration is split between th
 
 A flat follower needs a lobe that is convex everywhere. Its contact point moves across the face by the velocity per radian. A roller can run on a hollow flank, and the report gives the hollow's radius, because a grinding wheel larger than that cannot reach into it.
 
+The force between lobe and follower is the spring's plus the moving mass times its acceleration, divided by the cosine of the pressure angle. The stress uses the lobe's own radius for a flat follower, and the lobe's and roller's curvatures added together for a roller; a hollow flank's counts as negative. Running slowly is usually the worst case at the sharpest place, because inertia relieves the spring there.
+
 ## Limits
 
 - The follower must move in a straight line through the cam's centre. An offset follower or a swinging rocker needs other geometry. A curved pad counts as a roller of the same radius if its arc is centred on the line of travel.
 - There is one family of lift curve. It cannot yet read a measured or published lift table; that is the first planned feature.
-- Contact stress is given only for the nose and for slow running, when no inertia relieves the spring. It is under your spring if you give one, and otherwise under the least force that would hold the follower there.
+- Contact stress is that of a line contact between smooth, dry parts. It is given only where the valve is open and the follower loaded, from `loaded_from_deg` to `loaded_to_deg`, and at a speed only if the follower stays on the cam throughout. It takes no account of friction, oil film, wear or loading at the edges, and a lower figure alone does not mean a longer life.
+- `nose_stress_when_slow_mpa` is for the nose only and for slow running: under your spring if you give one, and otherwise under the least spring force that would hold the follower there at that speed. `contact_stress` covers the whole lobe.
 - The spring check is not a spring design. It takes the valve gear as rigid, the spring as moving in a straight line with the valve, and all the moving mass as moving with the follower.
 
 ## Compared with published cams
