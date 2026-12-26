@@ -87,6 +87,21 @@ lobe.outline                 # closed loop of x, y points
 
 An app or a program in another language can run the command with `--json`, or take the specification and report as they are and call the library. The library does no printing, plotting or file writing. `export.py` returns file contents as text.
 
+## Supported interface
+
+A program can rely on `design()`, the specification and the report, and on these six. A change to one of them, or to the figures it returns, is listed in [`CHANGELOG.md`](CHANGELOG.md) under "Interface and results". To avoid surprises, install a fixed version or commit.
+
+| Name | Takes | Returns |
+|---|---|---|
+| `lift.Side` | The shape of one side: angles in radians, ramp velocity in mm per radian, and shares | A side to give to `solve` |
+| `lift.solve` | Lift, reference lift, duration in radians, the opening side and, if it differs, the closing side | A `LiftCurve`. `theta` is the cam angle from the nose, and `f` has seven rows from lift to pop. It also has `opening_main`, `closing_main`, `peak_opening`, `peak_closing` and `nose` |
+| `lift.three_arc` | Angles, the base, flank and nose radius, and the lift | Seven rows as above, the half angle of the lobe and the half angle of its nose arc |
+| `lift.duration_at` | Angles, lift and a level | The angle for which the lobe is open at that lift, in radians, or 0 if it never reaches it |
+| `loads.hertz_line` | Force in N, combined radius and width in mm, and optionally the materials' combined modulus in Pa | Peak contact pressure in MPa |
+| `loads.cam_speed` | Camshaft rpm | Radians a second |
+
+Lengths are millimetres and angles are radians. Anything else in the modules may change without notice.
+
 ## Specification
 
 Lengths are millimetres and angles are degrees of cam rotation, which on a four-stroke is half the crank's. [`examples/`](examples/) has one for a flat follower, one for a roller and one that fails. Every figure in them is assumed, for illustration. Names that begin with `_` are ignored, so they can hold notes.
