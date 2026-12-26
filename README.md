@@ -38,7 +38,7 @@ FAIL  lobe exists: the lobe would cross itself: lengthen the duration, lower the
 FAIL  contact stays on the follower: travels 16.37 mm from the centre of a 16.00 mm radius face
 ```
 
-A lobe can pass and still be sharp. Read `Sharpest convex radius` in the summary. If you give your valve spring, as below, the summary also has the greatest contact stress and where it falls. On `examples/weak-spring.json` that is 377 MPa at 46° before the nose, where the lobe is sharpest. The tool has no limit of its own for either, because the limit depends on your materials and oil; set `contact_stress_limit_mpa` if you have one. It checks a lobe that it designs from your figures; it cannot yet read a cam you have measured.
+A lobe can pass and still be sharp. Read `Sharpest convex radius` in the summary. If you give your valve spring, as below, the summary also has the greatest contact stress and where it falls. On `examples/weak-spring.json` that is 377 MPa at 46° before the nose, where the lobe is sharpest. The tool has no limit of its own for either, because the limit depends on your materials and oil; set `contact_stress_limit_mpa` if you have one. It checks a lobe that it designs from your figures; it cannot yet read a cam you have measured. A limit on the radius goes under [`limits`](#how-do-i-set-my-own-limits).
 
 ### Will my valve springs control this cam?
 
@@ -53,6 +53,26 @@ FAIL  spring holds the follower: least margin 1.29 against 1.30, at 3500 cam rpm
 ```
 
 It would pass at the nose, where the margin is 1.77. It fails before the nose, because there the deceleration is already at its full value and the spring is less compressed. If you have not chosen a spring, leave its two fields out: the summary gives the least force needed at the nose for each speed, but a spring that meets it can still fail elsewhere. Neither figure covers spring surge or valve bounce.
+
+### How do I set my own limits?
+
+The tool has few limits of its own, because they depend on your materials, oil, springs and grinder. Add the ones you have under `limits`:
+
+```json
+"limits": {"min_convex_radius_mm": 4.0, "max_seating_velocity_m_s": 0.3, "max_clearance_mm": 0.15, "deflection_mm": 0.03}
+```
+
+A lobe that breaks one fails, with exit code 1. The last two go together: each ramp must be higher than the greatest clearance plus the deflection of the valve gear, or the valve would leave its seat on the main part of the lobe and not on the ramp.
+
+The summary and the report end with every check that had no figure to work with:
+
+```text
+Not checked, for want of a figure from you:
+  sharpest radius (limits: min_convex_radius_mm)
+  seating velocity (limits: max_seating_velocity_m_s, with running)
+```
+
+So a pass covers only the checks shown as passed. The tool recommends no values. Ask your grinder, your spring maker, or an engine that is known to last.
 
 ### Will the valve float if the valve gear flexes?
 
@@ -158,6 +178,7 @@ Lengths are millimetres and angles are degrees of cam rotation, which on a four-
 | `rotation` | `clockwise` or `anticlockwise`: the way the cam turns, seen in the outline's x, y view. Clockwise if left out. It matters only when the sides differ |
 | `running` | Optional: `cam_rpm` (a list), `moving_mass_kg`, `spring_margin`, `clearance_mm`, `lobe_width_mm`, and `e_star_gpa` for the pair of materials (steel on steel if left out). For a check of the spring, also give both `spring_force_shut_n`, its force with the valve shut, and `spring_rate_n_per_mm`. With a spring, `contact_stress_limit_mpa` is an optional limit of your own, and `valve_gear` checks contact with flexible valve gear: `{"stiffness_n_per_mm": […], "damping": […]}`, where stiffness is measured at the valve and damping is a share of critical |
 | `grinding` | Optional, and everything in it is too: `wheel_radius_mm`; `table_step_deg` for `lift-table.csv`, from 0.01 to 10 and dividing a full turn exactly; and one line of text each for `material`, `heat_treatment`, `tolerances` and `viewed_from`, the end of the shaft from which `rotation` is seen |
+| `limits` | Optional limits of your own: `min_convex_radius_mm`; `max_seating_velocity_m_s`, which needs `running`; and `max_clearance_mm` with `deflection_mm`, which each ramp's height must exceed together |
 
 Each side has:
 

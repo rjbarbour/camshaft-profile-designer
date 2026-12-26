@@ -29,6 +29,8 @@ RUNNING = {"moving_mass_kg": (True, 0, False), "spring_margin": (True, 1, True),
            "contact_stress_limit_mpa": (False, 0, False)}
 GRINDING = {"wheel_radius_mm": (False, 0, False), "table_step_deg": (False, 0, False)}
 GRINDING_TEXT = ("material", "heat_treatment", "tolerances", "viewed_from")      # copied to the job sheet as given
+LIMITS = {"min_convex_radius_mm": (False, 0, False), "max_seating_velocity_m_s": (False, 0, False),
+          "max_clearance_mm": (False, 0, True), "deflection_mm": (False, 0, True)}
 SEARCH = 1.5               # contact is searched for up to this many times the highest speed given
 SEARCH_STEPS = 60
 
@@ -93,7 +95,7 @@ def design(spec):
     A lobe that can be drawn but breaks a limit is returned with the limit
     marked as failed in report["checks"]; look at Design.ok.
     """
-    v = _numbers("the specification", spec, TOP, ("opening", "closing", "follower", "rotation", "running", "grinding"))
+    v = _numbers("the specification", spec, TOP, ("opening", "closing", "follower", "rotation", "running", "grinding", "limits"))
     lift, rb, ref = v["lift_mm"], v["base_radius_mm"], v["reference_lift_mm"]
     if ref >= lift:
         raise CamError("reference_lift_mm must be less than lift_mm")
@@ -110,6 +112,7 @@ def design(spec):
     size = _numbers("follower", given, FLAT if kind == "flat" else ROLLER, ("type",))
     running = _running(spec["running"], lift) if spec.get("running") is not None else None
     grinding = _grinding(spec["grinding"]) if spec.get("grinding") is not None else {}
+    wanted = _limits(spec["limits"], running) if spec.get("limits") is not None else {}
 
     curve = solve(lift, ref, v["duration_deg"] * DEG, opening, closing)
     th, f = curve.theta, curve.f
@@ -135,6 +138,10 @@ def design(spec):
                        "detail": "%.1f deg against a limit of %.1f" % (limits["max_pressure_angle_deg"], size["max_pressure_angle_deg"])})
     if "wheel_radius_mm" in grinding:
         checks.append(_wheel_check(contact.undercut, limits["least_hollow_radius_mm"], grinding["wheel_radius_mm"]))
+    if "min_convex_radius_mm" in wanted:
+        checks.append(_radius_check(contact, th, wanted["min_convex_radius_mm"]))
+    if "deflection_mm" in wanted:
+        checks.append(_ramp_check(opening, closing, wanted["max_clearance_mm"], wanted["deflection_mm"]))
 
     report = {
         "format": FORMAT,
@@ -149,6 +156,8 @@ def design(spec):
     if running:
         roller_radius = size["radius_mm"] if kind == "roller" else None
         report["running"] = _at_speed(running, curve, contact, roller_radius)
+        if "max_seating_velocity_m_s" in wanted:
+            checks.append(_seating_check(report["running"], wanted["max_seating_velocity_m_s"]))
         if "spring_rate_n_per_mm" in running:
             report["contact_stress"] = _with_spring(running, curve, contact, roller_radius, report["running"])
             checks.append(_spring_check(report["running"], running["spring_margin"]))
@@ -158,7 +167,23 @@ def design(spec):
     if running and "valve_gear" in running:
         report["flexible_valve_gear"], motions = _flexible(running, curve, opening, ref)
         checks.append(_contact_check(report["flexible_valve_gear"], ref))
+    report["not_checked"] = _not_checked({c["name"] for c in checks}, kind, limits["least_hollow_radius_mm"] is not None)
     return Design(curve, contact, outline, report, motions)
+
+
+def _not_checked(done, kind, hollow):
+    """The checks that need a figure nobody gave, each under the name it would have had."""
+    spring = "running: spring_force_shut_n and spring_rate_n_per_mm"
+    every = [("contact stays on the follower", "follower: radius_mm", kind == "flat"),
+             ("pressure angle", "follower: max_pressure_angle_deg", kind == "roller"),
+             ("grinding wheel fits the hollow", "grinding: wheel_radius_mm", hollow),
+             ("sharpest radius", "limits: min_convex_radius_mm", True),
+             ("ramps cover clearance and deflection", "limits: max_clearance_mm and deflection_mm", True),
+             ("seating velocity", "limits: max_seating_velocity_m_s, with running", True),
+             ("spring holds the follower", spring, True),
+             ("contact stress", "running: contact_stress_limit_mpa, with a spring", True),
+             ("contact with flexible valve gear", "running: valve_gear, with a spring", True)]
+    return [{"name": name, "needs": needs} for name, needs, applies in every if applies and name not in done]
 
 
 def _running(given, lift):
@@ -201,6 +226,38 @@ def _grinding(given):
         if name in given and not (isinstance(given[name], str) and given[name].strip() and given[name].isprintable()):
             raise CamError("grinding: %s must be one line of text" % name)
     return v
+
+
+def _limits(given, running):
+    v = _numbers("limits", given, LIMITS)
+    if ("max_clearance_mm" in v) != ("deflection_mm" in v):
+        raise CamError("limits: the ramps' check needs both max_clearance_mm and deflection_mm")
+    if "max_seating_velocity_m_s" in v and not running:
+        raise CamError("limits: max_seating_velocity_m_s needs running, for the speeds and the clearance")
+    if running and v.get("max_clearance_mm", math.inf) < running["clearance_mm"]:
+        raise CamError("limits: max_clearance_mm is less than running: clearance_mm")
+    return v
+
+
+def _radius_check(contact, theta, least):
+    if contact.undercut:
+        return {"name": "sharpest radius", "ok": False, "detail": "not worked out, because the lobe would cross itself"}
+    i = int(np.argmax(contact.curvature))
+    radius = 1 / contact.curvature[i]
+    return {"name": "sharpest radius", "ok": bool(radius >= least),
+            "detail": "%.2f mm against a limit of %.2f, %s" % (radius, least, from_nose(theta[i] / DEG))}
+
+
+def _ramp_check(opening, closing, clearance, deflection):
+    height, name = min((opening.ramp_height, "opening"), (closing.ramp_height, "closing"))
+    return {"name": "ramps cover clearance and deflection", "ok": height > clearance + deflection,
+            "detail": "%s ramp %.3f mm high, against %.3f mm of clearance and %.3f mm of deflection" % (name, height, clearance, deflection)}
+
+
+def _seating_check(rows, limit):
+    r = max(rows, key=lambda r: r["seating_velocity_m_s"])
+    return {"name": "seating velocity", "ok": r["seating_velocity_m_s"] <= limit,
+            "detail": "%.3f m/s against a limit of %.3f, at %g cam rpm" % (r["seating_velocity_m_s"], limit, r["cam_rpm"])}
 
 
 def _wheel_check(undercut, hollow, wheel):

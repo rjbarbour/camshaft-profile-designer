@@ -480,6 +480,77 @@ class JobSheet(unittest.TestCase):
                 design(spec(grinding=given))
 
 
+class UserLimits(unittest.TestCase):
+    def check(self, name, given):
+        d = design(given)
+        found = [c for c in d.report["checks"] if c["name"] == name]
+        self.assertEqual(len(found), 1, name)
+        self.assertEqual(d.ok, all(c["ok"] for c in d.report["checks"]))
+        return found[0]
+
+    def test_sharpest_radius(self):
+        sharp = design(EXAMPLE).report["limits"]["least_convex_radius_mm"]
+        self.assertTrue(self.check("sharpest radius", spec(limits={"min_convex_radius_mm": sharp - 0.01}))["ok"])
+        c = self.check("sharpest radius", spec(limits={"min_convex_radius_mm": 6}))
+        self.assertFalse(c["ok"])
+        self.assertRegex(c["detail"], r"^5\.0\d mm against a limit of 6\.00, 46\.\d deg before the nose$")
+        crossed = self.check("sharpest radius", spec(base_radius_mm=8.0, duration_deg=100.0, limits={"min_convex_radius_mm": 1}))
+        self.assertFalse(crossed["ok"])
+
+    def test_seating_velocity_by_hand(self):
+        """The example shuts on a ramp of 0.010 mm per degree. At 3000 cam rpm, 18000 degrees a second, that is 0.18 m/s."""
+        self.assertTrue(self.check("seating velocity", spec(limits={"max_seating_velocity_m_s": 0.1801}))["ok"])
+        c = self.check("seating velocity", spec(limits={"max_seating_velocity_m_s": 0.1799}))
+        self.assertFalse(c["ok"])
+        self.assertIn("at 3000 cam rpm", c["detail"])
+        without = spec(limits={"max_seating_velocity_m_s": 0.2})
+        del without["running"]
+        with self.assertRaisesRegex(CamError, "running"):
+            design(without)
+
+    def test_ramp_height_by_hand(self):
+        """Opening ramp 0.012 x (10/2 + 10) = 0.18 mm; closing 0.010 x (10/2 + 15) = 0.20 mm. The lower one decides."""
+        for deflection, ok in ((0.02, True), (0.04, False)):
+            with self.subTest(deflection):
+                c = self.check("ramps cover clearance and deflection", spec(limits={"max_clearance_mm": 0.15, "deflection_mm": deflection}))
+                self.assertEqual(c["ok"], ok)
+                self.assertIn("opening ramp", c["detail"])
+
+    def test_what_was_not_checked_is_listed(self):
+        def missing(given):
+            return {n["name"] for n in design(given).report["not_checked"]}
+        always = {"sharpest radius", "seating velocity", "ramps cover clearance and deflection"}
+        self.assertEqual(missing(EXAMPLE), always | {"spring holds the follower", "contact stress", "contact with flexible valve gear"})
+        bare = {k: v for k, v in EXAMPLE.items() if k != "running"}
+        self.assertEqual(missing({**bare, "follower": {"type": "roller", "radius_mm": 9.0}, "base_radius_mm": 20.0}),
+                         missing(EXAMPLE) | {"pressure angle", "grinding wheel fits the hollow"})
+        self.assertIn("contact stays on the follower", missing({**bare, "follower": {"type": "flat"}}))
+        full = json.loads((ROOT / "examples/flexible.json").read_text(encoding="utf-8"))
+        full["running"]["contact_stress_limit_mpa"] = 5000
+        full["limits"] = {"min_convex_radius_mm": 1, "max_seating_velocity_m_s": 1, "max_clearance_mm": 0.15, "deflection_mm": 0}
+        self.assertEqual(missing(full), set())
+
+    def test_every_missing_limit_can_be_supplied(self):
+        """A name in not_checked is the name of the check that takes its place, and "needs" names the fields."""
+        d = design(EXAMPLE).report
+        self.assertFalse({n["name"] for n in d["not_checked"]} & {c["name"] for c in d["checks"]})
+        for n in d["not_checked"]:
+            self.assertTrue(n["needs"])
+
+    def test_no_limits_changes_no_verdict(self):
+        for name in ("flat", "roller", "undercut", "weak-spring", "flexible"):
+            path = ROOT / "examples" / (name + ".json")
+            if path.exists():
+                with self.subTest(name):
+                    self.assertEqual(design(json.loads(path.read_text(encoding="utf-8"))).ok, name in ("flat", "roller"))
+
+    def test_mistakes_are_named(self):
+        for given in ([], {"least_radius": 3}, {"min_convex_radius_mm": 0}, {"max_seating_velocity_m_s": 0}, {"max_clearance_mm": 0.2}, {"deflection_mm": 0.1},
+                      {"max_clearance_mm": 0.1, "deflection_mm": 0}):
+            with self.subTest(given), self.assertRaisesRegex(CamError, "limits"):
+                design(spec(limits=given))
+
+
 class Specifications(unittest.TestCase):
     def test_mistakes_are_named(self):
         bad = {"lift_mm": [-1, True, "9", float("nan"), None], "duration_deg": [10, 500], "reference_lift_mm": [9.0, 0.1],

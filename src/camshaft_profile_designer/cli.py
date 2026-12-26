@@ -46,6 +46,9 @@ def summary(report):
         out.append("With %g N/mm valve gear, damping %g: %s" % (r["stiffness_n_per_mm"], r["damping"], "contact kept to %.0f cam rpm" % r["searched_to_cam_rpm"]
                                                                 if lost is None else "contact first lost near %.0f cam rpm" % lost))
     out += ["%s  %s: %s" % ("pass" if c["ok"] else "FAIL", c["name"], c["detail"]) for c in report["checks"]]
+    if report["not_checked"]:
+        out.append("Not checked, for want of a figure from you:")
+        out += ["  %s (%s)" % (n["name"], n["needs"]) for n in report["not_checked"]]
     return "\n".join(out)
 
 
