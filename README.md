@@ -23,7 +23,7 @@ camshaft-profile-designer example > lobe.json
 camshaft-profile-designer design lobe.json --out result
 ```
 
-The second command prints a summary and writes `report.json`, `lift.csv`, `outline.csv` and `outline.dxf` to `result`. The fields are listed under [Specification](#specification). You choose the lift, duration and ramps: the tool does not work out which ones suit your engine.
+The second command prints a summary and writes `report.json`, `lift.csv`, `lift-table.csv`, `outline.csv`, `outline.dxf` and `job-sheet.txt` to `result`. The fields are listed under [Specification](#specification). You choose the lift, duration and ramps: the tool does not work out which ones suit your engine.
 
 ### Is my cam lobe too sharp for a flat follower?
 
@@ -62,6 +62,14 @@ camshaft-profile-designer design examples/roller.json --out roller
 
 Import `roller/outline.dxf` into your CAD program as millimetres. `outline.csv` holds the same closed loop as x, y points. No outline is written for a lobe that would cross itself.
 
+### What do I send to a cam grinder?
+
+Start with `job-sheet.txt` and `lift-table.csv` from the same folder. A lift table means nothing without the follower, base circle and angles that go with it, so the sheet states them: units, follower type and radius, base circle, rotation and the side it is seen from, where zero is and which way angles run, duration with its reference lift, and the least convex and hollow radii. The table gives lift for a full turn of the cam, every degree unless you set `table_step_deg`.
+
+Material, heat treatment, tolerances and the end of the shaft the rotation is seen from appear as you give them under `grinding`, or as "not stated". The sheet ends with what to confirm. No grinder has yet been asked what they need, so ask yours before relying on these files. They describe one lobe, not a whole camshaft.
+
+A grinding wheel cannot reach into a hollow tighter than itself. Give `wheel_radius_mm` and the lobe fails its checks if the tightest hollow is not larger.
+
 ### How do I get velocity, acceleration and jerk from a cam's lift curve?
 
 `lift.csv` from either command above holds lift and its first six derivatives against cam angle, for the curve the tool designed. It cannot yet do this for a lift table of yours.
@@ -78,6 +86,8 @@ Yes. The specification and the report are plain JSON, and the exit code says whe
 ## Command line and Python
 
 `design` prints a summary and writes `report.json`, `lift.csv`, `outline.csv` and `outline.dxf` to the folder. Add `--json` to print the report as JSON, or give `-` as the file to read the specification from standard input. The exit code is 0 if the lobe passes its checks, 1 if it breaks a limit and 2 if there is no result because the specification or a file is wrong. It is 141 if whatever reads the printed output stops before the end, as `head` can; files asked for with `--out` are still complete.
+
+The folder also gets `lift-table.csv` and `job-sheet.txt`. If the lobe would cross itself, only `report.json` and `lift.csv` are written.
 
 From Python:
 
@@ -131,6 +141,7 @@ Lengths are millimetres and angles are degrees of cam rotation, which on a four-
 | `follower` | `{"type": "flat", "radius_mm": …}` or `{"type": "roller", "radius_mm": …, "max_pressure_angle_deg": …}`. A flat follower's radius and a roller's angle limit are optional; without them that check is not made |
 | `rotation` | `clockwise` or `anticlockwise`: the way the cam turns, seen in the outline's x, y view. Clockwise if left out. It matters only when the sides differ |
 | `running` | Optional: `cam_rpm` (a list), `moving_mass_kg`, `spring_margin`, `clearance_mm`, `lobe_width_mm`, and `e_star_gpa` for the pair of materials (steel on steel if left out). For a check of the spring, also give both `spring_force_shut_n`, its force with the valve shut, and `spring_rate_n_per_mm`. With a spring, `contact_stress_limit_mpa` is an optional limit of your own |
+| `grinding` | Optional, and everything in it is too: `wheel_radius_mm`; `table_step_deg` for `lift-table.csv`, from 0.01 to 10 and dividing a full turn exactly; and one line of text each for `material`, `heat_treatment`, `tolerances` and `viewed_from`, the end of the shaft from which `rotation` is seen |
 
 Each side has:
 

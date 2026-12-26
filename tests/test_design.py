@@ -394,6 +394,92 @@ class LobeStress(unittest.TestCase):
             design(spec(running={**EXAMPLE["running"], "contact_stress_limit_mpa": 500}))
 
 
+def fine(points, parts=40):
+    """A closed outline with points added along its straight pieces."""
+    along = np.arange(parts)[:, None, None] / parts
+    return (points + along * (np.roll(points, -1, axis=0) - points)).transpose(1, 0, 2).reshape(-1, 2)
+
+
+class JobSheet(unittest.TestCase):
+    def files(self, given, code=0):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "spec.json").write_text(json.dumps(given))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(main(["design", folder + "/spec.json", "-o", folder + "/out"]), code)
+            return {p.name: p.read_text(encoding="utf-8") for p in (Path(folder) / "out").iterdir()}
+
+    def fields(self, sheet):
+        return dict(line.split(": ", 1) for line in sheet.splitlines() if ": " in line and not line.startswith("-"))
+
+    def test_lobe_rebuilt_from_the_written_files(self):
+        """As a grinder would, from the sheet, the table and the DXF only: run the stated follower round and get the designed lift back."""
+        at = np.linspace(-179.9, 179.9, 171)                      # mostly between the table's own angles
+        for f, turn in ((EXAMPLE["follower"], "clockwise"), (ROLLER, "clockwise"), (ROLLER, "anticlockwise")):
+            given = spec(follower=f, rotation=turn, grinding={"table_step_deg": 0.5})
+            files, d = self.files(given), design(given)
+            sheet = self.fields(files["job-sheet.txt"])
+            base = float(sheet["Base circle radius"].split()[0])
+            table = np.loadtxt(io.StringIO(files["lift-table.csv"]), delimiter=",", skiprows=1)
+            angle, height = np.radians(table[:, 0]), table[:, 1] + base
+            u = np.stack([np.cos(angle), np.sin(angle)], axis=-1)
+            v = np.roll(u, -1, axis=0)
+            if sheet["Follower"].startswith("flat"):              # each corner is where two neighbouring faces cross
+                roller = 0
+                corners = np.linalg.solve(np.stack([u, v], axis=1), np.stack([height, np.roll(height, -1)], axis=-1)[..., None])[..., 0]
+            else:                                                 # or the inner crossing of two neighbouring rollers
+                roller = float(sheet["Follower radius"].split()[0])
+                one, two = (height + roller)[:, None] * u, np.roll(height + roller, -1)[:, None] * v
+                half = (two - one) / 2
+                size = np.linalg.norm(half, axis=1)
+                corners = (one + two) / 2 + (np.sqrt(roller ** 2 - size ** 2) / size)[:, None] * np.stack([-half[:, 1], half[:, 0]], axis=-1)
+            codes = files["outline.dxf"].split("VERTEX")[1:]
+            drawn = np.array([[float(c.split()[k]) for k in (3, 5)] for c in codes])
+            if "opening flank above" in sheet["Rotation seen"]:
+                drawn = drawn * [1, -1]
+            want = np.interp(at * DEG, d.curve.theta, d.curve.f[0], left=0, right=0)
+            for name, points in (("table", corners), ("dxf", drawn)):
+                with self.subTest(name, follower=f["type"], turn=turn):
+                    got = follow_round(fine(points), at * DEG, roller) - roller if roller else follow_flat(points, at * DEG)
+                    self.assertLess(np.abs(got - base - want).max(), 2e-3)
+
+    def test_table_covers_a_full_turn(self):
+        rows = self.files(EXAMPLE)["lift-table.csv"].splitlines()
+        self.assertEqual((rows[0], rows[1], rows[181], rows[-1], len(rows)), ("cam_angle_deg,lift_mm", "-180,0.000000", "0,9.000000", "179,0.000000", 361))
+
+    def test_sheet_says_what_was_given_and_what_was_not(self):
+        plain = self.fields(self.files(EXAMPLE)["job-sheet.txt"])
+        for name in ("Material", "Heat treatment", "Tolerances", "End of the shaft it is seen from", "Grinding wheel radius"):
+            self.assertEqual(plain[name], "not stated")
+        self.assertEqual(plain["Lobe width"], "14.000 mm")
+        self.assertRegex(plain["Duration"], r"^120\.0\d deg at 1 mm lift$")
+        self.assertEqual(plain["Tightest hollow radius"], "no hollow")
+        self.assertEqual(plain["Rotation"], "clockwise")
+        given = spec(grinding={"material": "steel, as agreed", "tolerances": "see drawing 7", "wheel_radius_mm": 200, "viewed_from": "drive end"})
+        del given["running"]
+        full = self.fields(self.files(given)["job-sheet.txt"])
+        self.assertEqual([full[k] for k in ("Material", "Tolerances", "Grinding wheel radius", "End of the shaft it is seen from", "Lobe width")],
+                         ["steel, as agreed", "see drawing 7", "200.000 mm", "drive end", "not stated"])
+
+    def test_wheel_must_fit_the_hollow(self):
+        hollow = design(spec(follower=ROLLER)).report["limits"]["least_hollow_radius_mm"]
+        for wheel, ok in ((hollow - 0.01, True), (hollow, False), (hollow + 0.01, False)):
+            with self.subTest(wheel):
+                d = design(spec(follower=ROLLER, grinding={"wheel_radius_mm": wheel}))
+                self.assertEqual((d.ok, d.report["checks"][-1]["ok"]), (ok, ok))
+        self.assertTrue(design(spec(grinding={"wheel_radius_mm": 1000})).ok)              # a flat follower's lobe has no hollow
+        self.assertIn("DO NOT GRIND", self.files(spec(follower=ROLLER, grinding={"wheel_radius_mm": 500}), code=1)["job-sheet.txt"])
+        self.assertNotIn("DO NOT GRIND", self.files(EXAMPLE)["job-sheet.txt"])
+
+    def test_no_sheet_for_a_lobe_that_cannot_exist(self):
+        self.assertEqual(set(self.files(spec(base_radius_mm=8.0, duration_deg=100.0, grinding={"wheel_radius_mm": 50}), code=1)), {"report.json", "lift.csv"})
+
+    def test_mistakes_are_named(self):
+        for given in ([], {"wheel": 3}, {"wheel_radius_mm": 0}, {"table_step_deg": 0.7}, {"table_step_deg": 0.001}, {"table_step_deg": 90}, {"material": 7},
+                      {"material": "two\nlines"}):
+            with self.subTest(given), self.assertRaises(CamError):
+                design(spec(grinding=given))
+
+
 class Specifications(unittest.TestCase):
     def test_mistakes_are_named(self):
         bad = {"lift_mm": [-1, True, "9", float("nan"), None], "duration_deg": [10, 500], "reference_lift_mm": [9.0, 0.1],
@@ -447,7 +533,7 @@ class CommandLine(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             code, *_ = self.run_it("design", str(ROOT / "examples/roller.json"), "-o", folder)
             self.assertEqual(code, 0)
-            self.assertEqual({p.name for p in Path(folder).iterdir()}, {"report.json", "lift.csv", "outline.csv", "outline.dxf"})
+            self.assertEqual({p.name for p in Path(folder).iterdir()}, {"report.json", "lift.csv", "outline.csv", "outline.dxf", "lift-table.csv", "job-sheet.txt"})
             table = np.loadtxt(Path(folder) / "lift.csv", delimiter=",", skiprows=1)
             self.assertEqual(table.shape[1], 8)
             points = np.loadtxt(Path(folder) / "outline.csv", delimiter=",", skiprows=1)

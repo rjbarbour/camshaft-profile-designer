@@ -20,7 +20,7 @@ Guide for an agent that has been asked to design or check a camshaft lobe. The f
    | 2 | No result | Standard error names the field or file that is wrong |
    | 141 | The printed output was cut short, for example by `head` | Read all of it, or use the files from `--out`, which are complete |
 
-4. Add `--out FOLDER` to write `report.json`, `lift.csv`, `outline.csv` and `outline.dxf`.
+4. Add `--out FOLDER` to write `report.json`, `lift.csv`, `lift-table.csv`, `outline.csv`, `outline.dxf` and `job-sheet.txt`. Only the first two are written if the lobe would cross itself. The job sheet says "not stated" for anything missing from `grinding`; fill those fields only with what the person tells you.
 
 ## Units
 
@@ -45,7 +45,7 @@ Lengths are millimetres. Angles are degrees of **cam** rotation and speeds are *
 - Whether you gave a spring. Without one, the report has only the least force needed at the nose, and a spring that meets it can still lose the follower elsewhere. Do not invent a spring's figures; ask for them.
 - That the tool has no contact stress limit of its own. Do not supply one from memory; ask for one, and set `contact_stress_limit_mpa`.
 - That the spring check takes the valve gear as rigid. It does not cover surge or bounce.
-- That a cam grinder should check any lobe before it is cut.
+- That a cam grinder should check any lobe before it is cut, and that `job-sheet.txt` ends with what to confirm. Do not state tolerances or a grinder's requirements that nobody has given you.
 
 ## What it cannot do
 
