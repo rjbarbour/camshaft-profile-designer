@@ -121,9 +121,9 @@ Yes. The specification and the report are plain JSON, and the exit code says whe
 
 ## Command line and Python
 
-`design` prints a summary and writes `report.json`, `lift.csv`, `outline.csv` and `outline.dxf` to the folder. Add `--json` to print the report as JSON, or give `-` as the file to read the specification from standard input. The exit code is 0 if the lobe passes its checks, 1 if it breaks a limit and 2 if there is no result because the specification or a file is wrong. It is 141 if whatever reads the printed output stops before the end, as `head` can; files asked for with `--out` are still complete.
+`design` prints a summary and, with `--out`, writes `report.json`, `lift.csv`, `outline.csv` and `outline.dxf` to the folder. Add `--json` to print the report as JSON, or give `-` as the file to read the specification from standard input. The exit code is 0 if the lobe passes its checks, 1 if it breaks a limit and 2 if there is no result because the specification or a file is wrong. It is 141 if whatever reads the printed output stops before the end, as `head` can; files asked for with `--out` are still complete.
 
-The folder also gets `lift-table.csv` and `job-sheet.txt`. If the lobe would cross itself, only `report.json` and `lift.csv` are written.
+The folder also gets `lift-table.csv` and `job-sheet.txt`, and `valve_motion.csv` if you give `valve_gear`. If the lobe would cross itself, only `report.json` and `lift.csv` are written.
 
 From Python:
 
@@ -207,7 +207,7 @@ The force between lobe and follower is the spring's plus the moving mass times i
 ## Limits
 
 - The follower must move in a straight line through the cam's centre. An offset follower or a swinging rocker needs other geometry. A curved pad counts as a roller of the same radius if its arc is centred on the line of travel.
-- There is one family of lift curve. It cannot yet read a measured or published lift table; that is the first planned feature.
+- There is one family of lift curve. It cannot yet read a measured or published lift table.
 - Contact stress is that of a line contact between smooth, dry parts. It is given only where the valve is open and the follower loaded, from `loaded_from_deg` to `loaded_to_deg`, and at a speed only if the follower stays on the cam throughout. It takes no account of friction, oil film, wear or loading at the edges, and a lower figure alone does not mean a longer life.
 - `nose_stress_when_slow_mpa` is for the nose only and for slow running: under your spring if you give one, and otherwise under the least spring force that would hold the follower there at that speed. `contact_stress` covers the whole lobe.
 - The spring check is not a spring design. It takes the valve gear as rigid, the spring as moving in a straight line with the valve, and all the moving mass as moving with the follower.
